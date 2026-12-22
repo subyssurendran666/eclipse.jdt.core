@@ -25,6 +25,7 @@ import org.eclipse.jdt.internal.compiler.codegen.CodeStream;
 import org.eclipse.jdt.internal.compiler.flow.FlowContext;
 import org.eclipse.jdt.internal.compiler.flow.FlowInfo;
 import org.eclipse.jdt.internal.compiler.flow.LoopingFlowContext;
+import org.eclipse.jdt.internal.compiler.impl.BooleanConstant;
 import org.eclipse.jdt.internal.compiler.impl.Constant;
 import org.eclipse.jdt.internal.compiler.lookup.BlockScope;
 import org.eclipse.jdt.internal.compiler.lookup.LocalVariableBinding;
@@ -60,10 +61,6 @@ public class WhileStatement extends Statement {
 		boolean isConditionTrue = cst != Constant.NotAConstant && cst.booleanValue() == true;
 		boolean isConditionFalse = cst != Constant.NotAConstant && cst.booleanValue() == false;
 
-		cst = this.condition.optimizedBooleanConstant();
-		boolean isConditionOptimizedTrue = cst != Constant.NotAConstant && cst.booleanValue() == true;
-		boolean isConditionOptimizedFalse = cst != Constant.NotAConstant && cst.booleanValue() == false;
-
 		this.preCondInitStateIndex = currentScope.methodScope().recordInitializationStates(flowInfo);
 		LoopingFlowContext condLoopContext;
 		FlowInfo condInfo =	flowInfo.nullInfoLessUnconditionalCopy();
@@ -91,9 +88,6 @@ public class WhileStatement extends Statement {
 				return FlowInfo.DEAD_END;
 			} else {
 				FlowInfo mergedInfo = flowInfo.copy().addInitializationsFrom(condInfo.initsWhenFalse());
-				if (isConditionOptimizedTrue){
-					mergedInfo.setReachMode(FlowInfo.UNREACHABLE_OR_DEAD);
-				}
 				this.mergedInitStateIndex =
 					currentScope.methodScope().recordInitializationStates(mergedInfo);
 				return mergedInfo;
@@ -115,9 +109,6 @@ public class WhileStatement extends Statement {
 				actionInfo = FlowInfo.DEAD_END;
 			} else {
 				actionInfo = condInfo.initsWhenTrue().copy();
-				if (isConditionOptimizedFalse){
-					actionInfo.setReachMode(FlowInfo.UNREACHABLE_OR_DEAD);
-				}
 			}
 
 			// for computing local var attributes
@@ -174,9 +165,9 @@ public class WhileStatement extends Statement {
 					FlowInfo.UNREACHABLE) != 0 ?
 					loopingContext.initsOnBreak :
 					flowInfo.addInitializationsFrom(loopingContext.initsOnBreak), // recover upstream null info
-				isConditionOptimizedTrue,
+				isConditionTrue,
 				exitBranch,
-				isConditionOptimizedFalse,
+				isConditionFalse,
 				!isConditionTrue /*while(true); unreachable(); */);
 		this.mergedInitStateIndex = currentScope.methodScope().recordInitializationStates(mergedInfo);
 		this.condition.updateFlowOnBooleanResult(mergedInfo, false);
@@ -326,11 +317,12 @@ public class WhileStatement extends Statement {
 
 	@Override
 	public boolean doesNotCompleteNormally() {
+		if (this.action != null && this.action.breaksOut(null))
+			return false;
 		Constant cst = this.condition.constant;
-		boolean isConditionTrue = cst == null || cst != Constant.NotAConstant && cst.booleanValue() == true;
-		cst = this.condition.optimizedBooleanConstant();
-		boolean isConditionOptimizedTrue = cst == null ? true : cst != Constant.NotAConstant && cst.booleanValue() == true;
-		return (isConditionTrue || isConditionOptimizedTrue) && (this.action == null || !this.action.breaksOut(null));
+		if (cst == null)
+			throw new UnsupportedOperationException("Operation not supported on unresolved AST node"); //$NON-NLS-1$
+		return cst instanceof BooleanConstant && cst.booleanValue() == true;
 	}
 
 	@Override

@@ -104,7 +104,7 @@ public class MethodDeclaration extends AbstractMethodDeclaration {
 					FlowInfo.DEAD_END);
 
 			// nullity, owning and mark as assigned
-			analyseArguments(classScope.environment(), flowInfo, flowContext, this.arguments, this.binding);
+			analyseArguments(this.scope, flowInfo, flowContext, this.arguments, this.binding);
 
 			BiPredicate<TypeBinding, ReferenceBinding> condition = (argType, declClass) -> {
 				ReferenceBinding enclosingType = argType.enclosingType();
@@ -274,7 +274,8 @@ public class MethodDeclaration extends AbstractMethodDeclaration {
 				this.scope.problemReporter().componentAccessorMethodHasThrowsClause(this);
 		}
 		// check if method with constructor name
-		if (CharOperation.equals(this.scope.enclosingSourceType().sourceName, this.selector)) {
+		if (CharOperation.equals(this.scope.enclosingSourceType().sourceName, this.selector)
+				&& !this.scope.enclosingSourceType().isImplicitType()) {
 			this.scope.problemReporter().methodWithConstructorName(this);
 		}
 		// to check whether the method returns a type parameter not declared by it.

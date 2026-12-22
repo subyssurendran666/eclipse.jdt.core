@@ -93,6 +93,7 @@ import org.eclipse.jdt.core.compiler.CharOperation;
 import org.eclipse.jdt.core.compiler.IProblem;
 import org.eclipse.jdt.core.compiler.InvalidInputException;
 import org.eclipse.jdt.internal.compiler.CompilationResult;
+import org.eclipse.jdt.internal.compiler.DefaultErrorHandlingPolicies;
 import org.eclipse.jdt.internal.compiler.IErrorHandlingPolicy;
 import org.eclipse.jdt.internal.compiler.IProblemFactory;
 import org.eclipse.jdt.internal.compiler.ast.*;
@@ -457,6 +458,7 @@ public static int getIrritant(int problemID) {
 			return CompilerOptions.MissingEnumConstantCase;
 
 		case IProblem.MissingDefaultCase :
+		case IProblem.MissingDefaultCaseWithPatterns :
 		case IProblem.MissingEnumDefaultCase :
 			return CompilerOptions.MissingDefaultCase;
 
@@ -3363,8 +3365,27 @@ public void importProblem(ImportReference importRef, Binding expectedImport) {
 			case ProblemReasons.NotVisible :
 			case ProblemReasons.NotAccessible :
 				id = (expectedImport.problemId() == ProblemReasons.NotVisible) ? IProblem.NotVisibleField : IProblem.NotAccessibleField;
-				readableArguments = new String[] {CharOperation.toString(importRef.tokens), new String(field.declaringClass.readableName())};
-				shortArguments = new String[] {CharOperation.toString(importRef.tokens), new String(field.declaringClass.shortReadableName())};
+				if (importRef.isStatic() && field.declaringClass != null) {
+					// messages.properties uses:
+					// 71 = The field {1}.{0} is not visible
+					readableArguments = new String[] {
+							new String(field.name), // {0}
+							new String(field.declaringClass.readableName()) // {1}
+					};
+					shortArguments = new String[] {
+							new String(field.name), // {0}
+							new String(field.declaringClass.shortReadableName()) // {1}
+					};
+				} else {
+					readableArguments = new String[] {
+							CharOperation.toString(importRef.tokens),
+							new String(field.declaringClass.readableName())
+					};
+					shortArguments = new String[] {
+							CharOperation.toString(importRef.tokens),
+							new String(field.declaringClass.shortReadableName())
+					};
+				}
 				break;
 			case ProblemReasons.Ambiguous :
 				id = IProblem.AmbiguousField;
@@ -4587,7 +4608,7 @@ public void invalidMethod(MessageSend messageSend, MethodBinding method, Scope s
 			problemMethod = (ProblemMethodBinding) method;
 			shownMethod = problemMethod.closestMatch;
 			if (problemMethod.returnType == shownMethod.returnType) { //$IDENTITY-COMPARISON$
-				if (messageSend.expressionContext == ExpressionContext.VANILLA_CONTEXT) {
+				if (messageSend.expressionContext == ExpressionContext.VANILLA_CONTEXT || !messageSend.isPolyExpression()) {
 					TypeVariableBinding[] typeVariables = method.shallowOriginal().typeVariables;
 					String typeArguments = typesAsString(typeVariables, false);
 					this.handle(IProblem.CannotInferInvocationType,
@@ -5044,6 +5065,7 @@ private boolean isRecoveredName(char[][] qualifiedName) {
 	}
 	return false;
 }
+
 
 public void javadocAmbiguousMethodReference(int sourceStart, int sourceEnd, Binding fieldBinding, int modifiers) {
 	int severity = computeSeverity(IProblem.JavadocAmbiguousMethodReference);
@@ -6659,6 +6681,18 @@ public void missingDefaultCase(SwitchStatement switchStatement, boolean isEnumSw
 				switchStatement.expression.sourceStart,
 				switchStatement.expression.sourceEnd);
 	} else {
+		String missingPatterns = missingCasePatterns(switchStatement);
+		if (missingPatterns != null) {
+			// From compliance 27 on we can be more helpful and spell out the patterns that are missing.
+			this.handle(
+					switchStatement instanceof SwitchExpression ?
+							IProblem.SwitchExpressionsYieldMissingDefaultCaseWithPatterns : IProblem.MissingDefaultCaseWithPatterns,
+					new String[] { missingPatterns },
+					new String[] { missingPatterns },
+					switchStatement.expression.sourceStart,
+					switchStatement.expression.sourceEnd);
+			return;
+		}
 		this.handle(
 				switchStatement instanceof SwitchExpression ?
 						IProblem.SwitchExpressionsYieldMissingDefaultCase : IProblem.MissingDefaultCase,
@@ -6667,6 +6701,19 @@ public void missingDefaultCase(SwitchStatement switchStatement, boolean isEnumSw
 				switchStatement.expression.sourceStart,
 				switchStatement.expression.sourceEnd);
 	}
+}
+/**
+ * The comma separated list of case patterns that are missing for {@code switchStatement} to be
+ * exhaustive, or null when they should not (or cannot) be spelled out in the diagnostic. Listing
+ * the missing patterns requires compliance 27 or above.
+ */
+private String missingCasePatterns(SwitchStatement switchStatement) {
+	if (this.options == null || this.options.complianceLevel < ClassFileConstants.JDK27)
+		return null;
+	List<String> patterns = switchStatement.missingCasePatterns;
+	if (patterns == null || patterns.isEmpty())
+		return null;
+	return String.join(", ", patterns); //$NON-NLS-1$
 }
 public void missingOverrideAnnotation(AbstractMethodDeclaration method) {
 	int severity = computeSeverity(IProblem.MissingOverrideAnnotation);
@@ -9560,31 +9607,38 @@ public void previewFeatureUsed(int sourceStart, int sourceEnd) {
 public void previewAPIUsed(Scope scope, int sourceStart, int sourceEnd, IBinaryAnnotation previewAnnotation) {
 	String featureName = null; // FIXME: do we need a default string to use if the name is not found below?
 	boolean isReflective = false;
-	for (IBinaryElementValuePair valuePair : previewAnnotation.getElementValuePairs()) {
-		if (valuePair.getValue() instanceof EnumConstantSignature enumSig) {
-			// extract the feature title from the enum constant:
-			char[] typeName = enumSig.getTypeName();
-			ReferenceBinding enumType = scope.environment().getTypeFromConstantPoolName(typeName, 1, typeName.length-1, false, null);
-			if (enumType.isUnresolvedType())
-				enumType = (ReferenceBinding) BinaryTypeBinding.resolveType(enumType, scope.environment(), false);
-			FieldBinding field = enumType.getField(enumSig.getEnumConstantName(), true);
-			for (AnnotationBinding annotationBinding : field.getAnnotations()) {
-				if (CharOperation.equals(annotationBinding.getAnnotationType().constantPoolName(),
-						ConstantPool.PREVIEW_FEATURE_JEP, 1, ConstantPool.PREVIEW_FEATURE_JEP.length-1)) { // skip 'L' and ';'
-					for (ElementValuePair elementValuePair : annotationBinding.getElementValuePairs()) {
-						if (CharOperation.equals(ConstantPool.TITLE, elementValuePair.getName())
-								&& elementValuePair.value instanceof StringConstant constant) {
-							featureName = constant.stringValue();
-							break;
+	IErrorHandlingPolicy oldPolicy = scope.problemReporter().switchErrorHandlingPolicy(DefaultErrorHandlingPolicies.ignoreAllProblems());
+	try {
+		for (IBinaryElementValuePair valuePair : previewAnnotation.getElementValuePairs()) {
+			if (valuePair.getValue() instanceof EnumConstantSignature enumSig) {
+				// extract the feature title from the enum constant:
+				char[] typeName = enumSig.getTypeName();
+				ReferenceBinding enumType = scope.environment().getTypeFromConstantPoolName(typeName, 1, typeName.length-1, false, null);
+				if (enumType.isUnresolvedType())
+					enumType = (ReferenceBinding) BinaryTypeBinding.resolveType(enumType, scope.environment(), false);
+				FieldBinding field = enumType.getField(enumSig.getEnumConstantName(), true);
+				if (field == null)
+					continue;
+				for (AnnotationBinding annotationBinding : field.getAnnotations()) {
+					if (CharOperation.equals(annotationBinding.getAnnotationType().constantPoolName(),
+							ConstantPool.PREVIEW_FEATURE_JEP, 1, ConstantPool.PREVIEW_FEATURE_JEP.length-1)) { // skip 'L' and ';'
+						for (ElementValuePair elementValuePair : annotationBinding.getElementValuePairs()) {
+							if (CharOperation.equals(ConstantPool.TITLE, elementValuePair.getName())
+									&& elementValuePair.value instanceof StringConstant constant) {
+								featureName = constant.stringValue();
+								break;
+							}
 						}
 					}
 				}
+			} else
+				if (CharOperation.equals(valuePair.getName(), ConstantPool.REFLECTIVE)) {
+					if (valuePair.getValue() instanceof BooleanConstant bool)
+						isReflective = bool.booleanValue();
 			}
-		} else
-			if (CharOperation.equals(valuePair.getName(), ConstantPool.REFLECTIVE)) {
-				if (valuePair.getValue() instanceof BooleanConstant bool)
-					isReflective = bool.booleanValue();
 		}
+	} finally {
+		scope.problemReporter().switchErrorHandlingPolicy(oldPolicy);
 	}
 
 	int problemId = -1;
@@ -9592,7 +9646,6 @@ public void previewAPIUsed(Scope scope, int sourceStart, int sourceEnd, IBinaryA
 	if (!this.options.enablePreviewFeatures) {
 		if (this.options.complianceLevel < ClassFileConstants.getLatestJDKLevel()) {
 			problemId = IProblem.PreviewAPIUsed;
-			severity = ProblemSeverities.Warning;
 		} else {
 			problemId = IProblem.PreviewAPIDisabled;
 			severity = isReflective ? ProblemSeverities.Warning : ProblemSeverities.Error;
@@ -9600,11 +9653,12 @@ public void previewAPIUsed(Scope scope, int sourceStart, int sourceEnd, IBinaryA
 	} else {
 		this.referenceContext.compilationResult().usesPreview = true;
 		if (this.options.isAnyEnabled(IrritantSet.PREVIEW)) {
-			severity = ProblemSeverities.Warning;
 			problemId = IProblem.PreviewAPIUsed;
 		}
 	}
-	if (problemId == -1 || severity == -1) return;
+	if (problemId == -1) return;
+	if (severity == -1)
+		severity = computeSeverity(IProblem.PreviewAPIUsed);
 	String[] arguments = { featureName };
 	this.handle(problemId, arguments, arguments, severity, sourceStart, sourceEnd);
 }
@@ -12226,6 +12280,23 @@ public void enhancedSwitchMissingDefaultCase(ASTNode element) {
 			IProblem.EnhancedSwitchMissingDefault,
 			NoArgument,
 			NoArgument,
+			element.sourceStart,
+			element.sourceEnd);
+}
+/**
+ * As {@link #enhancedSwitchMissingDefaultCase(ASTNode)}, but from compliance 27 on the diagnostic
+ * additionally spells out the case patterns that are missing for exhaustiveness.
+ */
+public void enhancedSwitchMissingDefaultCase(ASTNode element, SwitchStatement switchStatement) {
+	String missingPatterns = missingCasePatterns(switchStatement);
+	if (missingPatterns == null) {
+		enhancedSwitchMissingDefaultCase(element);
+		return;
+	}
+	this.handle(
+			IProblem.EnhancedSwitchMissingDefaultWithPatterns,
+			new String[] { missingPatterns },
+			new String[] { missingPatterns },
 			element.sourceStart,
 			element.sourceEnd);
 }

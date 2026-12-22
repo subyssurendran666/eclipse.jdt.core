@@ -4983,7 +4983,7 @@ public void test447119b() {
 				"        SerializableFunction<List<String>, List<String>> f = i -> { return i; };\n" +
 				"        Method[] methods = X.class.getDeclaredMethods();\n" +
 				"        for (Method m : methods) {\n" +
-				"        	if (m.getName().contains(\"lambda\")) {\n" +
+				"        	if (m.getName().startsWith(\"lambda\")) {\n" +
 				"        		System.out.println(\"- \" + m.getGenericReturnType() + \" \" + m.getName() + \"(\" + Arrays.asList(m.getGenericParameterTypes()) + \")\");\n" +
 				"        	}\n" +
 				"        }\n" +
@@ -5014,7 +5014,7 @@ public void test447119c() {
 				"        SerializableFunction<List<String>, List<String>> f = X::foo;\n" +
 				"        Method[] methods = X.class.getDeclaredMethods();\n" +
 				"        for (Method m : methods) {\n" +
-				"        	if (m.getName().contains(\"foo\")) {\n" +
+				"        	if (m.getName().equals(\"foo\")) {\n" +
 				"        		System.out.println(\"- \" + m.getGenericReturnType() + \" \" + m.getName() + \"(\" + Arrays.asList(m.getGenericParameterTypes()) + \")\");\n" +
 				"        	}\n" +
 				"        }\n" +
@@ -9157,6 +9157,161 @@ public void testLambdaInTernary_06() {
 			"Hello World!"
 			);
 }
+
+public void testGH5726() {
+	this.runConformTest(
+			new String[] {
+				"impl/X.java",
+				"""
+				package impl;
+				import java.util.function.*;
+				public class X extends lib.Sup<String> {
+					static class Y extends X {}
+					static class Z extends Y {}
+					interface I { default void dummy() {} }
+					static class W extends Y implements I {}
+					private String p(String s) { return "p" + s; }
+					static class N {
+						<T extends Y> void g(Y y, Z z, T t, W w, X x) {
+							Function<String, String> q = y::f; System.out.print(q.apply("1"));
+							q = z::f; System.out.print(q.apply("2"));
+							q = t::f; System.out.print(q.apply("3"));
+							q = t::id; System.out.print(q.apply("4"));
+							Consumer<String> c = w::v; c.accept("5");
+							q = x::f; System.out.print(q.apply("6"));
+							q = x::p; System.out.print(q.apply("7"));
+							Supplier<Function<String, String>> s = () -> y::f; System.out.print(s.get().apply("8"));
+						}
+					}
+					class Inner { void h(Y y) { Function<String, String> q = y::f; System.out.print(q.apply("9")); q = X.this::f; System.out.print(q.apply("A")); } }
+					public static void main(String[] args) { new N().g(new Y(), new Z(), new Z(), new W(), new X()); new X().new Inner().h(new Z()); }
+				}
+				""",
+				"lib/Sup.java",
+				"""
+				package lib;
+				public abstract class Sup<T> {
+					protected String f(String s) { return "f" + s; }
+					protected T id(T t) { return t; }
+					protected void v(String s) { System.out.print("v" + s); }
+				}
+				""",
+			},
+			"f1f2f34v5f6p7f8f9fA");
+}
+
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5743
+// Method reference to public method inherited from package-private class throws IllegalAccessError when the method's descriptor names that class
+public void testGH5743_methodRefToInheritedPublicMethodOfPackagePrivateClass() {
+   if (this.complianceLevel < ClassFileConstants.JDK9)
+       return;
+
+	runConformTest(
+		new String[] {
+			"repro/app/Main.java",
+			"""
+			package repro.app;
+			import java.util.List;
+			import repro.lib.Builder;
+			import repro.lib.Impl;
+			public class Main {
+				private static int failures;
+				public static void main(String[] args) {
+					Builder builder = new Builder();
+					check("generic: direct call", () -> builder.add("a"));
+					check("generic: lambda", () -> List.of("b").forEach(s -> builder.add(s)));
+					check("generic: method reference", () -> List.of("c").forEach(builder::add));
+
+					Impl impl = new Impl();
+					check("non-generic: direct call", () -> impl.self());
+					check("non-generic: lambda", () -> List.of(impl).forEach(i -> i.self()));
+					check("non-generic: method reference", () -> List.of(impl).forEach(Impl::self));
+
+					System.out.println(failures == 0 ? "All cases passed." : failures + " case(s) failed.");
+				}
+				private static void check(String name, Runnable body) {
+					try {
+						body.run();
+						System.out.println("PASS  " + name);
+					} catch (Throwable t) {
+						failures++;
+						System.out.println("FAIL  " + name + ": " + t);
+					}
+				}
+			}
+			""",
+			"repro/lib/AbstractBuilder.java",
+			"""
+			package repro.lib;
+			abstract class AbstractBuilder<T extends AbstractBuilder<T>> {
+				private int count;
+				public T add(String value) { count++; return self(); }
+				public int count() { return count; }
+				@SuppressWarnings("unchecked")
+				protected T self() { return (T) this; }
+			}
+			""",
+			"repro/lib/Builder.java",
+			"""
+			package repro.lib;
+			public class Builder extends AbstractBuilder<Builder> {
+			}
+			""",
+			"repro/lib/Base.java",
+			"""
+			package repro.lib;
+			abstract class Base {
+				public Base self() { return this; }
+			}
+			""",
+			"repro/lib/Impl.java",
+			"""
+			package repro.lib;
+			public class Impl extends Base {
+			}
+			"""
+		},
+		"PASS  generic: direct call\n" +
+		"PASS  generic: lambda\n" +
+		"PASS  generic: method reference\n" +
+		"PASS  non-generic: direct call\n" +
+		"PASS  non-generic: lambda\n" +
+		"PASS  non-generic: method reference\n" +
+		"All cases passed.");
+}
+
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5588
+// VerifyError when constructor reference to local class is passed as method argument inside a lambda
+public void testIssue5588() {
+		runConformTest(
+			new String[] {
+				"X.java",
+				"""
+				public class X {
+					static void take(Object o, Runnable r) {
+						r.run();
+					}
+
+					void m() {
+						class Bar {
+							Bar() {
+								System.out.println("Constructing Bar");
+							}
+						}
+						Object x = null;
+						Runnable r = () -> take(x, Bar::new);
+						r.run();
+					}
+
+					public static void main(String[] args) {
+						new X().m();
+					}
+				}
+				"""
+			},
+			"Constructing Bar");
+	}
+
 public static Class testClass() {
 	return LambdaExpressionsTest.class;
 }

@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2016, 2025 IBM Corporation.
+ * Copyright (c) 2016, 2026 IBM Corporation.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -15,13 +15,20 @@ package org.eclipse.jdt.core.tests.compiler.regression;
 
 import java.util.Map;
 import junit.framework.Test;
+import org.eclipse.jdt.core.tests.compiler.regression.AbstractRegressionTest.JavacTestOptions.Excuse;
+import org.eclipse.jdt.core.tests.compiler.regression.AbstractRegressionTest.JavacTestOptions.JavacHasABug;
+import org.eclipse.jdt.internal.compiler.ast.AllocationExpression;
 import org.eclipse.jdt.internal.compiler.classfmt.ClassFileConstants;
 import org.eclipse.jdt.internal.compiler.impl.CompilerOptions;
+import org.eclipse.jdt.internal.compiler.lookup.Binding;
+import org.eclipse.jdt.internal.compiler.lookup.ProblemReasons;
+import org.eclipse.jdt.internal.compiler.lookup.ProblemReferenceBinding;
 
 /**
  * Test class originally capturing issues specific to Java9, but meanwhile also just a continuation
  * of GenericsRegressionTest_1_8.
  */
+@RunJavac
 public class GenericsRegressionTest_9 extends AbstractRegressionTest9 {
 
 static {
@@ -34,6 +41,43 @@ public GenericsRegressionTest_9(String name) {
 }
 public static Test suite() {
 	return buildMinimalComplianceTestSuite(testClass(), F_9);
+}
+
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5193
+public void testGH5193() {
+	if (this.complianceLevel < ClassFileConstants.JDK10)
+		return; // uses 'var'
+	runNegativeTest(
+		new String[] {
+			"Sample.java",
+			"""
+			class Sample {
+			  void test() throws Exception {
+			    try (var value = new Missing<>() {}) {}
+			  }
+			}
+			"""
+		},
+		"""
+		----------
+		1. ERROR in Sample.java (at line 3)
+			try (var value = new Missing<>() {}) {}
+			     ^^^
+		The resource type Object does not implement java.lang.AutoCloseable
+		----------
+		2. ERROR in Sample.java (at line 3)
+			try (var value = new Missing<>() {}) {}
+			                     ^^^^^^^
+		Missing cannot be resolved to a type
+		----------
+		""");
+}
+
+public void testGH5193ProblemBindingCannotInferDiamondConstructor() {
+	ProblemReferenceBinding missingType = new ProblemReferenceBinding(
+		new char[][] { "Missing".toCharArray() }, null, ProblemReasons.NotFound);
+
+	assertNull(AllocationExpression.inferDiamondConstructor(null, null, missingType, Binding.NO_TYPES));
 }
 
 // vanilla test case
@@ -346,7 +390,8 @@ public void testBug488663_011() {
 }
 // Nested anonymous diamonds - TODO - confirm that this is indeed correct as per spec
 public void testBug488663_012() {
-	this.runConformTest(
+	Runner runner = new Runner();
+	runner.testFiles =
 		new String[] {
 			"X.java",
 			"public class X {\n" +
@@ -374,14 +419,18 @@ public void testBug488663_012() {
 			"		i.doSomething(t);\n" +
 			"	}\n" +
 			"}",
-		},
-		"Done");
+		};
+	runner.expectedOutputString =
+		"Done";
+	runner.javacTestOptions = JavacHasABug.JavacBug8361641;
+	runner.runConformTest();
 }
 // Redundant type argument specification - TODO - confirm that this is correct
 public void testBug488663_013() {
-	Map<String, String> options = getCompilerOptions();
-	options.put(CompilerOptions.OPTION_ReportRedundantSpecificationOfTypeArguments, CompilerOptions.ERROR);
-	this.runNegativeTest(
+	Runner runner = new Runner();
+	runner.customOptions = getCompilerOptions();
+	runner.customOptions.put(CompilerOptions.OPTION_ReportRedundantSpecificationOfTypeArguments, CompilerOptions.ERROR);
+	runner.testFiles =
 		new String[] {
 			"X.java",
 			"public class X {\n" +
@@ -405,14 +454,16 @@ public void testBug488663_013() {
 			"interface I<T> {\n" +
 			"	String toString(T t);\n" +
 			"}"
-		},
+		};
+	runner.expectedCompilerLog =
 		"----------\n" +
 		"1. ERROR in X.java (at line 11)\n" +
 		"	I<X> i = new I<X>() {\n" +
 		"	             ^\n" +
 		"Redundant specification of type arguments <X>\n" +
-		"----------\n",
-		null, true, options);
+		"----------\n";
+	runner.javacTestOptions = Excuse.EclipseWarningConfiguredAsError;
+	runner.runNegativeTest();
 }
 // All non-private methods of an anonymous class instantiated with '<>' must be treated as being annotated with @override
 public void testBug488663_014() {
@@ -601,7 +652,8 @@ public void testBug521815b() {
 	if (this.complianceLevel <= ClassFileConstants.JDK1_8) {
 		return;
 	}
-	runNegativeTest(
+	Runner runner = new Runner();
+	runner.testFiles =
 			new String[] {
 					"a/b/X.java",
 					"package a.b;\n" +
@@ -617,13 +669,16 @@ public void testBug521815b() {
 					"import static a.b.X.Inner;\n" +
 					"public class Y {;\n" +
 					"}\n"
-			},
+			};
+	runner.expectedCompilerLog =
 			"----------\n" +
 			"1. WARNING in a\\Y.java (at line 2)\n" +
 			"	import static a.b.X.Inner;\n" +
 			"	              ^^^^^^^^^^^\n" +
 			"The import a.b.X.Inner is never used\n" +
-			"----------\n");
+			"----------\n";
+	runner.javacTestOptions = Excuse.EclipseHasSomeMoreWarnings;
+	runner.runWarningTest();
 }
 public void testBug533644() {
 	runConformTest(
@@ -701,9 +756,10 @@ public void testBug551913_001() {
 // "Remove redundant type arguments" diagnostic should be reported ONLY if all the non-private methods defined in the anonymous class
 // are also present in the parent class.
 public void testBug551913_002() {
-	Map<String, String> options = getCompilerOptions();
-	options.put(CompilerOptions.OPTION_ReportRedundantSpecificationOfTypeArguments, CompilerOptions.ERROR);
-	this.runNegativeTest(
+	Runner runner = new Runner();
+	runner.customOptions = getCompilerOptions();
+	runner.customOptions.put(CompilerOptions.OPTION_ReportRedundantSpecificationOfTypeArguments, CompilerOptions.ERROR);
+	runner.testFiles =
 		new String[] {
 			"X.java",
 			"public class X {\n" +
@@ -715,22 +771,25 @@ public void testBug551913_002() {
 			"		};\n" +
 			"	}\n" +
 			"}",
-		},
+		};
+	runner.expectedCompilerLog =
 		"----------\n" +
 		"1. ERROR in X.java (at line 4)\n" +
 		"	java.util.HashSet<String> b = new java.util.HashSet<String>(a) {\n" +
 		"	                                            ^^^^^^^\n" +
 		"Redundant specification of type arguments <String>\n" +
-		"----------\n",
-		null, true, options);
+		"----------\n";
+	runner.javacTestOptions = Excuse.EclipseWarningConfiguredAsError;
+	runner.runNegativeTest();
 }
 
 // https://github.com/eclipse-jdt/eclipse.jdt.core/issues/1506
 // https://bugs.eclipse.org/bugs/show_bug.cgi?id=551913
 public void testBug551913_003() {
-	Map<String, String> options = getCompilerOptions();
-	options.put(CompilerOptions.OPTION_ReportRedundantSpecificationOfTypeArguments, CompilerOptions.ERROR);
-	this.runNegativeTest(
+	Runner runner = new Runner();
+	runner.customOptions = getCompilerOptions();
+	runner.customOptions.put(CompilerOptions.OPTION_ReportRedundantSpecificationOfTypeArguments, CompilerOptions.ERROR);
+	runner.testFiles =
 		new String[] {
 			"X.java",
 			"public class X {\n" +
@@ -743,14 +802,16 @@ public void testBug551913_003() {
 			"		};\n" +
 			"	}\n" +
 			"}",
-		},
+		};
+	runner.expectedCompilerLog =
 		"----------\n" +
 		"1. ERROR in X.java (at line 4)\n" +
 		"	java.util.HashSet<String> b = new java.util.HashSet<String>(a) {\n" +
 		"	                                            ^^^^^^^\n" +
 		"Redundant specification of type arguments <String>\n" +
-		"----------\n",
-		null, true, options);
+		"----------\n";
+	runner.javacTestOptions = Excuse.EclipseWarningConfiguredAsError;
+	runner.runNegativeTest();
 }
 // https://github.com/eclipse-jdt/eclipse.jdt.core/issues/1506
 // https://bugs.eclipse.org/bugs/show_bug.cgi?id=551913
@@ -810,9 +871,10 @@ public void testGH1506() {
 // https://github.com/eclipse-jdt/eclipse.jdt.core/issues/1506
 // Recommendation from compiler to drop type arguments leads to compile error
 public void testGH1506_2() {
-	Map<String, String> options = getCompilerOptions();
-	options.put(CompilerOptions.OPTION_ReportRedundantSpecificationOfTypeArguments, CompilerOptions.ERROR);
-	this.runNegativeTest(
+	Runner runner = new Runner();
+	runner.customOptions = getCompilerOptions();
+	runner.customOptions.put(CompilerOptions.OPTION_ReportRedundantSpecificationOfTypeArguments, CompilerOptions.ERROR);
+	runner.testFiles =
 		new String[] {
 			"X.java",
 			"import java.io.File;\n" +
@@ -836,14 +898,16 @@ public void testGH1506_2() {
 			"		};\n" +
 			"	}\n" +
 			"}\n",
-		},
+		};
+	runner.expectedCompilerLog =
 		"----------\n"
 		+ "1. ERROR in X.java (at line 8)\n"
 		+ "	return new Iterable<File>() {\n"
 		+ "	           ^^^^^^^^\n"
 		+ "Redundant specification of type arguments <File>\n"
-		+ "----------\n",
-		null, true, options);
+		+ "----------\n";
+	runner.javacTestOptions = Excuse.EclipseWarningConfiguredAsError;
+	runner.runNegativeTest();
 }
 // https://github.com/eclipse-jdt/eclipse.jdt.core/issues/1506
 // Recommendation from compiler to drop type arguments leads to compile error
@@ -1121,7 +1185,8 @@ public void testGH3457c() {
 	});
 }
 public void testGH3948() {
-	runConformTest(new String[] {
+	Runner runner = new Runner();
+	runner.testFiles = new String[] {
 			"Foo.java",
 			"""
 			import java.util.Collections;
@@ -1151,7 +1216,9 @@ public void testGH3948() {
 			    public static interface Bar{}
 			}
 			"""
-		});
+		};
+	runner.javacTestOptions = JavacHasABug.JavacBug8387487;
+	runner.runConformTest();
 }
 public void testGH4022a() {
 	runConformTest(new String[] {
@@ -1236,7 +1303,8 @@ public void testGH4033() {
 		});
 }
 public void testGH4039() {
-	runConformTest(new String[] {
+	Runner runner = new Runner();
+	runner.testFiles = new String[] {
 		"CollectionsSortReproducer.java",
 		"""
 		import java.util.Collection;
@@ -1256,7 +1324,9 @@ public void testGH4039() {
 			}
 		}
 		"""
-	});
+	};
+	runner.javacTestOptions = JavacHasABug.JavacBugIvarInterning;
+	runner.runConformTest();
 }
 
 public void testGH4003() {
@@ -1855,7 +1925,8 @@ public void testGH4463b() {
 // https://github.com/eclipse-jdt/eclipse.jdt.core/issues/4550
 // Static interface methods excluded from type variable membership
 public void testIssue4550() {
-	runNegativeTest(new String[] {
+	Runner runner = new Runner();
+	runner.testFiles = new String[] {
 			"Tester.java",
 			"""
 			public class Tester<T extends Thing> {
@@ -1879,14 +1950,16 @@ public void testIssue4550() {
 			class OtherThing implements Thing {
 			}
 			""",
-	    },
+	    };
+	runner.expectedCompilerLog =
 		"----------\n" +
 		"1. ERROR in Tester.java (at line 3)\n" +
 		"	System.out.println(\"Testing: \" + T.getStuff());  // Error is here\n" +
 		"	                                   ^^^^^^^^\n" +
 		"The method getStuff() is undefined for the type T\n" +
-		"----------\n"
-		);
+		"----------\n";
+	runner.javacTestOptions = JavacHasABug.JavacBug8365676;
+	runner.runNegativeTest();
 }
 
 public void testGH4635() {
@@ -2105,6 +2178,7 @@ public void testGH5052() {
 		"map.consume");
 }
 public void testGH5028() {
+	if (this.complianceLevel < ClassFileConstants.JDK10) return; // uses 'var'
 	runConformTest(new String[] {
 			"InferredGenerics.java",
 			"""
@@ -2166,6 +2240,677 @@ public void testListRewrite() {
 		List is a raw type. References to generic type List<E> should be parameterized
 		----------
 		""");
+}
+public void testGH4774() throws Exception {
+	if (this.complianceLevel < ClassFileConstants.JDK16) return; // uses records
+	Runner runner = new Runner();
+	runner.testFiles = new String[] {
+			"Test.java",
+			"""
+			import java.util.List;
+			public class Test {
+				public static void main(String[] args) {
+					Z<B> z = new Z<>(List.of(
+							new Y<>(new A()),
+							new Y<>(new B()),
+							new Y<>(new C())));
+				}
+
+				public static record Z<T>(List<? extends X<? super T>> l) {}
+				public static record Y<T>(T t) implements X<T> {}
+				public static interface X<T> {}
+
+				public static class A {}
+				public static class B extends A {}
+				public static class C extends B {}
+			}
+			"""
+		};
+	runner.runConformTest();
+}
+public void testGH4774b() throws Exception {
+	Runner runner = new Runner();
+	runner.testFiles = new String[] {
+			"Test.java",
+			"""
+			import java.util.List;
+			public class Test {
+			    public void test() {
+			        List<Z> l = consume(List.of(
+			                new B(),
+			                new C()));
+			    }
+			    public <U> List<U> consume(List<? extends A<? super U>> l) {
+			        return null;
+			    }
+			    public interface A<T> {}
+			    public class B implements A<Z> {}
+			    public class C implements A<Y> {}
+			    public class Y {}
+			    public class Z extends Y {}
+			}
+			"""
+		};
+	runner.runConformTest();
+}
+public void testGH4731() {
+	Runner runner = new Runner();
+	runner.testFiles = new String[] {
+			"TestWildcard.java",
+			"""
+			import java.util.Collection;
+			import java.util.Iterator;
+
+			public class TestWildcard {
+
+				private Collection<? extends Collection<? extends Runnable>> _parts;
+
+				public Iterator<Runnable> iterator() {
+					return TestWildcard.concat(_parts).iterator();
+				}
+
+				public static <T> Iterable<T> concat(Iterable<? extends Iterable<? extends T>> entries) {
+					return null;
+				}
+
+			}
+			"""
+		};
+	runner.expectedCompilerLog = """
+			----------
+			1. ERROR in TestWildcard.java (at line 9)
+				return TestWildcard.concat(_parts).iterator();
+				       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+			Type mismatch: cannot convert from Iterator<capture#2-of ? extends Runnable> to Iterator<Runnable>
+			----------
+			""";
+	runner.javacTestOptions = JavacHasABug.JavacBug8016207;
+	runner.runNegativeTest();
+}
+public void testGH4937() {
+	runConformTest(new String[] {
+		"A.java",
+		"""
+		import java.util.List;
+
+		public class A {
+		    public static void foo() {
+		        System.out.println(List.of(BusinessExtractBuilder.create())); // Error here
+		    }
+		    public static class BusinessExtractBuilder<T> {
+		        public static <U extends BusinessExtractBuilder<U>> U create() {
+		            return null;
+		        }
+		    }
+		}
+		"""
+	});
+}
+
+public void testGH3351() {
+	// error message is bogus (see https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5078)
+	// but rejecting is in line with javac
+	runNegativeTest(new String[] {
+			"PassThroughGenerics.java",
+			"""
+			import java.util.List;
+			public class PassThroughGenerics {
+			    private class MyComp implements Comparable<MyComp> {
+			        @Override public int compareTo(MyComp other) { return 0; }
+			    }
+
+			    static <E extends Comparable<E>> List<E> sort(List<E> list) {
+			        return list;
+			    }
+
+			    static <T> List<T> genericList() {
+			        return null;
+			    }
+
+			    public static void main(String[] args) {
+			        List<MyComp> sorted = sort(genericList());
+			        System.out.println(sorted);
+			    }
+			}
+			"""
+		},
+		"""
+		----------
+		1. ERROR in PassThroughGenerics.java (at line 16)
+			List<MyComp> sorted = sort(genericList());
+			                      ^^^^
+		The method sort(java.util.List<E extends java.lang.Comparable<E>>) in the type PassThroughGenerics is not applicable for the arguments (java.util.List<E extends java.lang.Comparable<E>>)
+		----------
+		""");
+}
+public void testGH3367() {
+	Runner runner = new Runner();
+	runner.testFiles = new String[] {
+			"Test.java",
+			"""
+			class A<S> {}
+			class B<T> {}
+			public interface Test {
+			   <U> B<U> b(U t);
+			   <V> B<A<? super V>> bOfA(B<? super V> t);
+			   <W> void errors(W t, B<? super W> m);
+
+			   default void test(A<String> a) {
+			      errors(a, bOfA(b(a)));
+			   }
+			}
+			"""
+		};
+	runner.runConformTest();
+}
+
+public void testGH4984() throws Exception {
+	runConformTest(new String[] {
+		"MyCall.java",
+		"""
+		import java.util.function.Predicate;
+
+		public class MyCall {
+		  public Predicate<String> callOk() {
+			// OK javac
+			// KO ecj (eclipse >= 2026.03)
+		    return MyCall.notNullAnd(MyCall.and(predicate(), predicate()));
+		  }
+
+		  public Predicate<String> predicate() {
+			  return null;
+		  }
+
+		  @SafeVarargs
+		  public static <T> Predicate<? super T> and(Predicate<? super T>... predicates) {
+		    return null;
+		  }
+
+		  public static <T> Predicate<T> notNullAnd(Predicate<? super T> predicate) {
+		    return null;
+		  }
+		}
+		""" });
+}
+
+public void testGH4893() throws Exception  {
+	runConformTest(new String[] {
+		"Bug.java",
+		"""
+		public class Bug {
+			public static <K1 extends Key<? extends P1>, P1 extends Provider> P1 getProvider(K1 key) {
+				return null;
+			}
+			interface Key<P2 extends Provider> { }
+			interface Provider { }
+
+			interface AnObject<K2 extends Key<? extends AnObjectProvider<?>>> {
+				default K2 getKey() {
+					return null;
+				}
+
+				public default AnObjectProvider<?> getObjectProvider() {
+					// OK for all javac and all eclipse compilers
+					return getProvider(getKey());
+				}
+			}
+
+			interface AnObjectProvider<P3 extends AnObjectProvider<P3>> extends Provider { }
+			interface SubKey<P4 extends SubProvider> extends Key<P4> { }
+			interface SubProvider extends Provider { }
+
+			interface AnSubObject<K3 extends SubKey<? extends AnSubObjectProvider<?>>> extends AnObject<K3> {
+				public default AnSubObjectProvider<?> getObjectProvider() {
+					// OK for all javac compilers and all eclipse compilers up to 2025-09
+					return getProvider(getKey()); // fails with eclipse 2025-12 and 2026-03 RC2
+				}
+			}
+
+			interface AnSubObjectProvider<P5 extends AnSubObjectProvider<P5>> extends AnObjectProvider<P5> { }
+		}
+		"""
+	});
+}
+public void testJDK8375572() {
+	if (this.complianceLevel < ClassFileConstants.JDK16)
+		return;
+	Runner runner = new Runner();
+	runner.testFiles = new String[] { "MethodRefStuck3.java",
+			"""
+			class MethodRefStuck3 {
+				interface Interface<A> {
+					interface Factory<A extends Interface<B>,B> {
+						Interface<B> create(B obj);
+					}
+				}
+
+				record Klass(String value, int otherValue) implements Interface<String> {
+					public Klass(String thing) {
+						this(thing, -1);
+					}
+				}
+
+				interface InterfaceB<A extends Interface<B>,B> {}
+
+				record KlassB<A extends Interface<B>,B>(Class<A> cls, Interface.Factory<A,B> factory) implements InterfaceB<A,B> {}
+
+				private interface InterfaceC<A extends Interface<B>,B> {
+					InterfaceB<A,B> getInterfaceB();
+				}
+
+				private static class KlassC implements InterfaceC<Klass,String> {
+					@Override
+					public InterfaceB<Klass, String> getInterfaceB() {
+						return new KlassB<>(Klass.class, Klass::new);
+					}
+				}
+			}
+			"""
+		};
+	runner.javacTestOptions = JavacHasABug.JavacBug8375572;
+	runner.runConformTest();
+}
+public void testGH5219() {
+	runConformTest(new String[] {"Test.java",
+			"""
+			import java.util.Collection;
+			import java.util.List;
+
+			public abstract class Test {
+
+				public void test() {
+					assertThat(getRawValue(Collection.class));
+			        assertThat(getRawValue(List.class));
+				}
+
+				static <S> void assertThat(S actual) { }
+				static <E> void assertThat(Collection<? extends E> actual) { }
+
+				abstract <T> T getRawValue(Class<T> type);
+			}
+			"""},
+			"");
+}
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5214
+public void testIssue5214() {
+	runNegativeTest(new String[] {"X.java",
+			"""
+			import java.util.List;
+			import java.util.function.Function;
+			import java.util.stream.Stream;
+
+			public class X {
+
+			    static class Parent<T> {}
+
+			    static class Child<T> extends Parent<T> {}
+
+			    interface A {}
+
+			    private static Stream<Child<A>> streamRelevant(List<Parent<A>> items) {
+			    	return items.stream()
+			                .<Child<A>>map(Child.class::cast) // <R> Stream<R> map(Function<? super T, ? extends R> mapper);
+			                .filter(X::isRelevant);
+			    }
+
+			    private static boolean isRelevant(Child<A> item) {
+			        return true;
+			    }
+			}
+			"""},
+			"----------\n"
+			+ "1. WARNING in X.java (at line 14)\n"
+			+ "	return items.stream()\n"
+			+ "                .<Child<A>>map(Child.class::cast) // <R> Stream<R> map(Function<? super T, ? extends R> mapper);\n"
+			+ "	       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n"
+			+ "Type safety: Unchecked invocation map(Function<? super X.Parent<X.A>,? extends X.Child<X.A>>) of the generic method map(Function<? super T,? extends R>) of type Stream<X.Parent<X.A>>\n"
+			+ "----------\n"
+			+ "2. ERROR in X.java (at line 16)\n"
+			+ "	.filter(X::isRelevant);\n"
+			+ "	 ^^^^^^\n"
+			+ "The method filter(Predicate) in the type Stream is not applicable for the arguments (X::isRelevant)\n"
+			+ "----------\n"
+			+ "3. ERROR in X.java (at line 16)\n"
+			+ "	.filter(X::isRelevant);\n"
+			+ "	        ^^^^^^^^^^^^^\n"
+			+ "The type X does not define isRelevant(Object) that is applicable here\n"
+			+ "----------\n"
+			+ "4. WARNING in X.java (at line 19)\n"
+			+ "	private static boolean isRelevant(Child<A> item) {\n"
+			+ "	                       ^^^^^^^^^^^^^^^^^^^^^^^^^\n"
+			+ "The method isRelevant(X.Child<X.A>) from the type X is never used locally\n"
+			+ "----------\n");
+}
+public void testIssue5426() {
+	runConformTest(new String[] {
+		"HasFooBarLists.java",
+		"""
+		import java.util.List;
+		import java.util.Optional;
+
+		public class HasFooBarLists<E> {
+			public HasFooBarLists() {
+				List.			 of(getFooList().get(0), getBarList().get(0)); // problematic
+				List.<Optional<?>>of(getFooList().get(0), getBarList().get(0)); // works fine
+			}
+
+			public List<? extends Optional<? super E>> getFooList() { return null; };
+			public List<? extends Optional<?>> getBarList() { return null; };
+		}
+		"""
+	});
+}
+public void testIssue5564() {
+	// ivars with only ivar bounds must not be resolved too early (cf. rankIVar())
+	runConformTest(new String[] {
+		"X.java",
+		"""
+		import java.util.List;
+		import java.util.Map;
+		import java.util.function.Function;
+		import java.util.function.Supplier;
+
+		interface Publisher<T> {}
+
+		abstract class Mono<T> implements Publisher<T> {
+			static <T> Mono<T> just(T t) { return null; }
+			static <T> Mono<T> error(Throwable e) { return null; }
+			static <T> Mono<T> defer(Supplier<? extends Mono<? extends T>> supplier) { return null; }
+			abstract <R> Mono<R> flatMap(Function<? super T, ? extends Mono<? extends R>> mapper);
+			abstract <R> Mono<R> map(Function<? super T, ? extends R> mapper);
+		}
+
+		abstract class Flux<T> implements Publisher<T> {
+			static <T> Flux<T> fromIterable(Iterable<? extends T> it) { return null; }
+			static <T> Flux<T> just(T t) { return null; }
+			static <T> Flux<T> error(Throwable e) { return null; }
+			static <T> Flux<T> defer(Supplier<? extends Publisher<T>> supplier) { return null; }
+			abstract <V> Flux<V> concatMap(Function<? super T, ? extends Publisher<? extends V>> mapper);
+			abstract <K, V> Mono<Map<K, V>> collectMap(Function<? super T, ? extends K> k, Function<? super T, ? extends V> v);
+		}
+
+		public class X {
+			Mono<Integer> testMono(String value, boolean flag) {
+				return Mono.just(value).flatMap(v -> {
+					if (flag)
+						return Mono.just(v);
+					else
+						return Mono.defer(() -> Mono.error(new RuntimeException()));
+				}).map(String::length);
+			}
+			Mono<Map<String, String>> testFlux(List<String> items) {
+				return Flux.fromIterable(items).concatMap(item -> {
+					try {
+						return Flux.just(item);
+					} catch (RuntimeException e) {
+						return Flux.defer(() -> Flux.error(e));
+					}
+				}).collectMap(s -> s, s -> s);
+			}
+		}
+		"""
+	});
+}
+public void testIssue5564_variants() {
+	// shapes found by comparing ECJ with javac on generated Reactor-like code:
+	// nested generic calls returned from lambdas, with the result used by a chained call
+	runConformTest(new String[] {
+		"X.java",
+		"""
+		import java.util.*;
+		import java.util.function.*;
+		interface Pub<T> {}
+		abstract class Mono<T> implements Pub<T> {
+			static <T> Mono<T> just(T t) { return null; }
+			static <T> Mono<T> error(Throwable e) { return null; }
+			static <T> Mono<T> empty() { return null; }
+			static <T> Mono<T> defer(Supplier<? extends Mono<? extends T>> s) { return null; }
+			static <T> Mono<T> fromSupplier(Supplier<? extends T> s) { return null; }
+			abstract <R> Mono<R> map(Function<? super T, ? extends R> f);
+			abstract <R> Mono<R> flatMap(Function<? super T, ? extends Mono<? extends R>> f);
+			abstract Mono<T> onErrorResume(Function<? super Throwable, ? extends Mono<? extends T>> f);
+			abstract Mono<T> switchIfEmpty(Mono<? extends T> alt);
+			abstract <R> Mono<R> then(Mono<R> next);
+			abstract <R> Mono<R> transform(Function<? super Mono<T>, ? extends Pub<R>> f);
+			abstract Mono<T> doOnNext(Consumer<? super T> c);
+			abstract <R> Mono<R> cast(Class<R> c);
+			abstract Mono<List<T>> collectList();
+		}
+		abstract class Flux<T> implements Pub<T> {
+			static <T> Flux<T> just(T t) { return null; }
+			static <T> Flux<T> error(Throwable e) { return null; }
+			static <T> Flux<T> defer(Supplier<? extends Pub<T>> s) { return null; }
+			static <T> Flux<T> fromIterable(Iterable<? extends T> it) { return null; }
+			abstract <V> Flux<V> concatMap(Function<? super T, ? extends Pub<? extends V>> f);
+			abstract <R> Flux<R> map(Function<? super T, ? extends R> f);
+			abstract <K, V> Mono<Map<K, V>> collectMap(Function<? super T, ? extends K> k, Function<? super T, ? extends V> v);
+			abstract Mono<List<T>> collectList();
+		}
+
+		public class X {
+			void t0() { Mono<Integer> r = Mono.just("a").flatMap(v1 -> { try { return Mono.just("a"); } catch (RuntimeException v2) { return Mono.defer(() -> Mono.error(v2)); } }).map(String::length); }
+			void t1() { Mono<List<Integer>> r = Flux.just(1).concatMap(v3 -> { try { return Flux.just(1); } catch (RuntimeException v4) { return Flux.defer(() -> Flux.error(v4)); } }).collectList(); }
+			void t2() { Mono<Integer> r = Mono.just(1).flatMap(v5 -> { try { return Mono.fromSupplier(() -> "a"); } catch (RuntimeException v6) { return Mono.defer(() -> Mono.error(v6)); } }).map(String::length); }
+			void t3(boolean b) { Mono<Double> r = Mono.just("a").flatMap(v7 -> { if (b) return Mono.defer(() -> Mono.error(new RuntimeException())); else return Mono.defer(() -> Mono.<Integer>empty()); }).map(Integer::doubleValue); }
+			void t4() { Mono<Integer> r = Mono.defer(() -> Mono.<String>empty().flatMap(v8 -> { try { return Mono.<Integer>empty(); } catch (RuntimeException v9) { return Mono.defer(() -> Mono.error(v9)); } }).doOnNext(v10 -> {})); }
+			void t5() { Mono<Integer> r = Mono.<Integer>empty().switchIfEmpty(Mono.just(1)).flatMap(v11 -> { try { return Mono.just("a"); } catch (RuntimeException v12) { return Mono.defer(() -> Mono.error(v12)); } }).map(String::length); }
+			void t6() { Mono<Double> r = Mono.just(1).flatMap(v13 -> { try { return Mono.just(1); } catch (RuntimeException v14) { return Mono.defer(() -> Mono.error(v14)); } }).onErrorResume(v15 -> Mono.fromSupplier(() -> 1)).map(Integer::doubleValue); }
+		}
+
+		"""
+	});
+}
+public void testIssue5567() {
+	long start = System.currentTimeMillis();
+	runConformTest(new String[] {
+		"NestedFlatMapDepth8.java",
+		"""
+		import java.util.function.Function;
+
+		public class NestedFlatMapDepth8 {
+
+			interface Traversable<T> extends Iterable<T> {
+				<U> Traversable<U> map(Function<? super T, ? extends U> mapper);
+				<U> Traversable<U> flatMap(Function<? super T, ? extends Iterable<? extends U>> mapper);
+			}
+
+			interface Seq<T> extends Traversable<T> {
+				<U> Seq<U> map(Function<? super T, ? extends U> mapper);
+				@Override
+				<U> Seq<U> flatMap(Function<? super T, ? extends Iterable<? extends U>> mapper);
+			}
+
+			interface LinearSeq<T> extends Seq<T> {
+				<U> LinearSeq<U> map(Function<? super T, ? extends U> mapper);
+				@Override
+				<U> LinearSeq<U> flatMap(Function<? super T, ? extends Iterable<? extends U>> mapper);
+			}
+
+			interface Box<T> extends LinearSeq<T> {
+				<U> Box<U> map(Function<? super T, ? extends U> mapper);
+				@Override
+				<U> Box<U> flatMap(Function<? super T, ? extends Iterable<? extends U>> mapper);
+			}
+
+			interface Function8<T1, T2, T3, T4, T5, T6, T7, T8, R> {
+				R apply(T1 t1, T2 t2, T3 t3, T4 t4, T5 t5, T6 t6, T7 t7, T8 t8);
+			}
+
+			static <T1, T2, T3, T4, T5, T6, T7, T8, R> Box<R> combine(Box<T1> ts1, Box<T2> ts2, Box<T3> ts3, Box<T4> ts4, Box<T5> ts5, Box<T6> ts6, Box<T7> ts7, Box<T8> ts8, Function8<T1, T2, T3, T4, T5, T6, T7, T8, R> f) {
+				return
+					ts1.flatMap(t1 ->
+					ts2.flatMap(t2 ->
+					ts3.flatMap(t3 ->
+					ts4.flatMap(t4 ->
+					ts5.flatMap(t5 ->
+					ts6.flatMap(t6 ->
+					ts7.flatMap(t7 ->
+					ts8.map(t8 -> f.apply(t1, t2, t3, t4, t5, t6, t7, t8)))))))));
+			}
+		}
+		"""
+	});
+	assertTrue("Test should take less than a second, certainly not a minute", System.currentTimeMillis() < (start + 60000));
+}
+public void testIssue4866() {
+	runNegativeTest(new String[] {
+			"X.java",
+			"""
+			import java.util.function.Function;
+			interface C<A> { }
+			interface S<T> {
+				<A> A m1(C<A> c);
+			}
+			public abstract class X {
+				void foo2(S<String> s) {
+					s.m1(m2(String::toUpperCase, xyz -> "NODATA"));
+				}
+				public abstract <T, K, U>
+					C<?> m2(Function<? super T, ? extends K> keyMapper,
+							Function<? super T, ? extends U> valueMapper);
+			}
+			"""
+		},
+		"""
+		----------
+		1. ERROR in X.java (at line 8)
+			s.m1(m2(String::toUpperCase, xyz -> "NODATA"));
+			     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+		Cannot infer type argument(s) for <T, K, U> m2(Function<? super T,? extends K>, Function<? super T,? extends U>)
+		----------
+		2. ERROR in X.java (at line 8)
+			s.m1(m2(String::toUpperCase, xyz -> "NODATA"));
+			        ^^^^^^^^^^^^^^^^^^^
+		The type String does not define toUpperCase(Object) that is applicable here
+		----------
+		""");
+}
+public void testNonPolyGenericCallAsArgument() {
+	runConformTest(new String[] {
+		"X.java",
+		"""
+		import java.util.function.Function;
+		public class X {
+			// return type does not mention T => call is NOT a poly expression
+			static <T> String inner(Function<? super T, String> f) { return ":x-"+f.apply(null); }
+			static <U> U outer(U u) { System.out.print(u); return u; }
+			public static void main(String... args) {
+				String s = outer(inner(t -> "a"));
+				outer(inner(String::valueOf));
+			}
+		}
+		"""
+	}, ":x-a:x-null");
+}
+
+public void testIssue4866_followup() {
+	runNegativeTest(new String[] {
+		"X.java",
+		"""
+		import java.util.List;
+
+		public class X {
+		    static <T extends List<String>> String inner(T value) {
+		        return "";
+		    }
+
+		    static <U> U outer(U value) {
+		        return value;
+		    }
+
+		    @SuppressWarnings("rawtypes")
+		    static void test(List raw) {
+		        String s = outer(inner(raw));
+		    }
+		}
+		"""
+	},
+	"----------\n" +
+	"1. WARNING in X.java (at line 14)\n" +
+	"	String s = outer(inner(raw));\n" +
+	"	                 ^^^^^^^^^^\n" +
+	"Type safety: Unchecked invocation inner(List) of the generic method inner(T) of type X\n" +
+	"----------\n");
+}
+
+public void testIssue5705() {
+	runConformTest(new String[] {
+		"R.java",
+		"""
+		import java.util.Comparator;
+		import java.util.List;
+		import java.util.Map;
+		import java.util.Optional;
+
+		public class R {
+			void a(Optional<String> o) {
+				use(o.orElseThrow(AssertionError::new));
+			}
+			void b(List<Map.Entry<String, Integer>> l) {
+				l.sort(Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue).reversed()
+						.thenComparing(Map.Entry::getKey));
+			}
+			interface FailableConsumer<T, E extends Throwable> { void accept(T t) throws E; }
+			interface FailableRunnable<E extends Throwable> { void run() throws E; }
+			static <E extends Throwable> String now(FailableRunnable<E> r) throws E { return null; }
+			static <E extends Throwable> void c(FailableConsumer<String, E> consumer) throws E {
+				use(now(() -> consumer.accept("")));
+			}
+			static void use(String s) { }
+		}
+		"""
+	});
+}
+public void testGH1591() {
+	runConformTest(new String[] {
+		"Outer.java",
+		"""
+		import java.io.Serializable;
+		import java.util.List;
+		import java.util.function.Supplier;
+
+		public class Outer {
+			public void test() {
+				Supplier<? extends List<? extends Serializable>> supplier = () -> null;
+				error(supplier.get(), "");
+			}
+
+			public <T, V extends Serializable> void error(List<V> v2, T t) {}
+
+			}
+		"""
+	});
+}
+public void testStandaloneDiamond() {
+	Runner runner = new Runner();
+	runner.testFiles = new String[] {
+		"Test.java",
+		"""
+		class I<T> {
+			T t() { return null; }
+		}
+		class J<T> {
+			J(T t) {}
+		}
+		public class Test {
+			void test(I<?> i) {
+				var t = new J<>(i.t());
+				J<Object> j = t;
+			}
+		}
+		"""};
+	runner.expectedCompilerLog =
+		"""
+		----------
+		1. ERROR in Test.java (at line 10)
+			J<Object> j = t;
+			              ^
+		Type mismatch: cannot convert from J<capture#2-of ?> to J<Object>
+		----------
+		""";
+	// see https://mail.openjdk.org/archives/list/compiler-dev@openjdk.org/thread/GUUK6OCUCWG6P6GDFMM4ZSA6UYTYOPCQ/
+	runner.javacTestOptions = JavacHasABug.JavacBug8016207;
+	runner.runNegativeTest();
 }
 public static Class<GenericsRegressionTest_9> testClass() {
 	return GenericsRegressionTest_9.class;

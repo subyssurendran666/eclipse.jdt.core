@@ -26,6 +26,7 @@ import org.eclipse.jdt.core.util.ClassFormatException;
 import org.eclipse.jdt.internal.compiler.classfmt.ClassFileConstants;
 import org.eclipse.jdt.internal.compiler.impl.CompilerOptions;
 
+@RunJavac
 public class SealedTypesTests extends AbstractRegressionTest9 {
 
 	static {
@@ -43,19 +44,6 @@ public class SealedTypesTests extends AbstractRegressionTest9 {
 	public SealedTypesTests(String testName){
 		super(testName);
 	}
-
-	// ========= OPT-IN to run.javac mode: ===========
-	@Override
-	protected void setUp() throws Exception {
-		this.runJavacOptIn = true;
-		super.setUp();
-	}
-	@Override
-	protected void tearDown() throws Exception {
-		super.tearDown();
-		this.runJavacOptIn = false; // do it last, so super can still clean up
-	}
-	// =================================================
 
 	// Enables the tests to run individually
 	protected Map<String, String> getCompilerOptions() {
@@ -6541,5 +6529,416 @@ public class SealedTypesTests extends AbstractRegressionTest9 {
 				""";
 		runner.javacTestOptions = JavacHasABug.JavacBug8343306;
 		runner.runNegativeTest();
+	}
+
+	public void testNonSealedGenericLocalClassInRecord() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				record R(int x) {
+				    void m() {
+				        non-sealed class Local<T> {}
+				    }
+				}
+				public class X {}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 3)
+					non-sealed class Local<T> {}
+					                 ^^^^^
+				Illegal modifier for the local class Local; only abstract or final is permitted
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	public void testNonSealedGenericMemberClassOfLocalInRecord() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				record R(int x) {
+				    void m() {
+				        class Outer {
+				            non-sealed class Local<T> {}
+				        }
+				    }
+				}
+				public class X {}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 4)
+					non-sealed class Local<T> {}
+					                 ^^^^^
+				The non-sealed class Local must have a sealed direct supertype
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+
+	// record + non-generic + direct-local
+	public void testNonSealedLocalClassInRecord() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				record R(int x) {
+				    void m() {
+				        non-sealed class Local {}
+				    }
+				}
+				public class X {}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 3)
+					non-sealed class Local {}
+					                 ^^^^^
+				Illegal modifier for the local class Local; only abstract or final is permitted
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// record + non-generic + member-of-local
+	public void testNonSealedMemberClassOfLocalInRecord() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				record R(int x) {
+				    void m() {
+				        class Outer {
+				            non-sealed class Local {}
+				        }
+				    }
+				}
+				public class X {}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 4)
+					non-sealed class Local {}
+					                 ^^^^^
+				The non-sealed class Local must have a sealed direct supertype
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// class + generic + direct-local
+	public void testNonSealedGenericLocalClassInClass() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				public class X {
+				    void m() {
+				        non-sealed class Local<T> {}
+				    }
+				}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 3)
+					non-sealed class Local<T> {}
+					                 ^^^^^
+				Illegal modifier for the local class Local; only abstract or final is permitted
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// class + non-generic + direct-local
+	public void testNonSealedLocalClassInClass() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				public class X {
+				    void m() {
+				        non-sealed class Local {}
+				    }
+				}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 3)
+					non-sealed class Local {}
+					                 ^^^^^
+				Illegal modifier for the local class Local; only abstract or final is permitted
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// class + generic + member-of-local
+	public void testNonSealedGenericMemberClassOfLocalInClass() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				public class X {
+				    void m() {
+				        class Outer {
+				            non-sealed class Local<T> {}
+				        }
+				    }
+				}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 4)
+					non-sealed class Local<T> {}
+					                 ^^^^^
+				The non-sealed class Local must have a sealed direct supertype
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// class + non-generic + member-of-local
+	public void testNonSealedMemberClassOfLocalInClass() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				public class X {
+				    void m() {
+				        class Outer {
+				            non-sealed class Local {}
+				        }
+				    }
+				}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 4)
+					non-sealed class Local {}
+					                 ^^^^^
+				The non-sealed class Local must have a sealed direct supertype
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// enum + generic + direct-local
+	public void testNonSealedGenericLocalClassInEnum() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				enum E {
+				    A, B;
+				    void m() {
+				        non-sealed class Local<T> {}
+				    }
+				}
+				public class X {}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 4)
+					non-sealed class Local<T> {}
+					                 ^^^^^
+				Illegal modifier for the local class Local; only abstract or final is permitted
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// enum + non-generic + direct-local
+	public void testNonSealedLocalClassInEnum() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				enum E {
+				    A, B;
+				    void m() {
+				        non-sealed class Local {}
+				    }
+				}
+				public class X {}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 4)
+					non-sealed class Local {}
+					                 ^^^^^
+				Illegal modifier for the local class Local; only abstract or final is permitted
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// enum + generic + member-of-local
+	public void testNonSealedGenericMemberClassOfLocalInEnum() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				enum E {
+				    A, B;
+				    void m() {
+				        class Outer {
+				            non-sealed class Local<T> {}
+				        }
+				    }
+				}
+				public class X {}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 5)
+					non-sealed class Local<T> {}
+					                 ^^^^^
+				The non-sealed class Local must have a sealed direct supertype
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// enum + non-generic + member-of-local
+	public void testNonSealedMemberClassOfLocalInEnum() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"X.java",
+				"""
+				enum E {
+				    A, B;
+				    void m() {
+				        class Outer {
+				            non-sealed class Local {}
+				        }
+				    }
+				}
+				public class X {}
+				"""};
+		runner.expectedCompilerLog =
+				"""
+				----------
+				1. ERROR in X.java (at line 5)
+					non-sealed class Local {}
+					                 ^^^^^
+				The non-sealed class Local must have a sealed direct supertype
+				----------
+				""";
+		runner.runNegativeTest();
+	}
+
+	// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5821
+	// [Sealed types] NPE in SourceTypeBinding.setSuperClass/setSuperInterfaces for a local or anonymous subclass of a sealed type compiled earlier in the same run
+	public void testIssue5821_anonymousSubclassOfSealedSourceType() {
+		runNegativeTest(
+			new String[] {
+				"a/Shape.java",
+				"package a;\n" +
+				"public sealed class Shape permits Circle {}\n",
+				"a/Circle.java",
+				"package a;\n" +
+				"public final class Circle extends Shape {}\n",
+				"a/Use.java",
+				"package a;\n" +
+				"class Use {\n" +
+				"  Object anonymous() { return new Shape() {}; }\n" +
+				"}\n",
+			},
+			"----------\n" +
+			"1. ERROR in a\\Use.java (at line 3)\n" +
+			"	Object anonymous() { return new Shape() {}; }\n" +
+			"	                                ^^^^^\n" +
+			"An anonymous class cannot subclass a sealed type Shape\n" +
+			"----------\n");
+	}
+
+	// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5821
+	// [Sealed types] NPE in SourceTypeBinding.setSuperClass/setSuperInterfaces for a local or anonymous subclass of a sealed type compiled earlier in the same run
+	public void testIssue5821_localSubclassOfSealedSourceType() {
+		runNegativeTest(
+			new String[] {
+				"a/Shape.java",
+				"package a;\n" +
+				"public sealed class Shape permits Circle {}\n",
+				"a/Circle.java",
+				"package a;\n" +
+				"public final class Circle extends Shape {}\n",
+				"a/Use.java",
+				"package a;\n" +
+				"class Use {\n" +
+				"  void m() { class Named extends Shape {} }\n" +
+				"}\n",
+			},
+			"----------\n" +
+			"1. ERROR in a\\Use.java (at line 3)\n" +
+			"	void m() { class Named extends Shape {} }\n" +
+			"	                               ^^^^^\n" +
+			"The local type Named may not have a sealed supertype Shape\n" +
+			"----------\n");
+	}
+
+	// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5821
+	// [Sealed types] NPE in SourceTypeBinding.setSuperClass/setSuperInterfaces for a local or anonymous subclass of a sealed type compiled earlier in the same run
+	public void testIssue5821_anonymousImplementorOfSealedSourceInterface() {
+		runNegativeTest(
+			new String[] {
+				"a/IShape.java",
+				"package a;\n" +
+				"public sealed interface IShape permits Circle {}\n",
+				"a/Circle.java",
+				"package a;\n" +
+				"public final class Circle implements IShape {}\n",
+				"a/Use.java",
+				"package a;\n" +
+				"class Use {\n" +
+				"  Object anonymous() { return new IShape() {}; }\n" +
+				"}\n",
+			},
+			"----------\n" +
+			"1. ERROR in a\\Use.java (at line 3)\n" +
+			"	Object anonymous() { return new IShape() {}; }\n" +
+			"	                                ^^^^^^\n" +
+			"An anonymous class cannot subclass a sealed type IShape\n" +
+			"----------\n");
+	}
+
+	// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5821
+	// [Sealed types] NPE in SourceTypeBinding.setSuperClass/setSuperInterfaces for a local or anonymous subclass of a sealed type compiled earlier in the same run
+	public void testIssue5821_localImplementorOfSealedSourceInterface() {
+		runNegativeTest(
+			new String[] {
+				"a/IShape.java",
+				"package a;\n" +
+				"public sealed interface IShape permits Circle {}\n",
+				"a/Circle.java",
+				"package a;\n" +
+				"public final class Circle implements IShape {}\n",
+				"a/Use.java",
+				"package a;\n" +
+				"class Use {\n" +
+				"  void m() { class Named implements IShape {} }\n" +
+				"}\n",
+			},
+			"----------\n" +
+			"1. ERROR in a\\Use.java (at line 3)\n" +
+			"	void m() { class Named implements IShape {} }\n" +
+			"	                                  ^^^^^^\n" +
+			"The local type Named may not have a sealed supertype IShape\n" +
+			"----------\n");
 	}
 }

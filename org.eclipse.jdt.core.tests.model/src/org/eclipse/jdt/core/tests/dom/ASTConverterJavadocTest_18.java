@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2022 IBM Corporation and others.
+ * Copyright (c) 2022, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -724,7 +724,8 @@ public class ASTConverterJavadocTest_18 extends ConverterTestSetup {
 			// Verify javdoc tags positions and bindings
 			if (comment.isDocComment()) {
 				Javadoc docComment = (Javadoc)comment;
-				assumeEquals(this.prefix+"Invalid tags number in javadoc:\n"+docComment+"\n", tags.size(), allTags(docComment));
+				int counter = (int) tags.stream().filter(s -> s != null && !((String) s).trim().isEmpty()).count();
+				assumeEquals(this.prefix+"Invalid tags number in javadoc:\n"+docComment+"\n", counter, allTags(docComment));
 			}
 		}
 
@@ -1367,5 +1368,77 @@ public class ASTConverterJavadocTest_18 extends ConverterTestSetup {
 			    "Original text should be preserved in AST",
 			    textElement.getText().contains("System.out.println(\"abc\")")
 			);
+	}
+
+	public void testJavadocIncorrectlyParsingAnnotationInlineTag5055() throws JavaModelException {
+		this.workingCopies = new ICompilationUnit[1];
+		this.workingCopies[0] = getWorkingCopy(
+			"/Converter_15_1/src/javadoc/X.java",
+			"""
+			package javadoc;
+			public class X {
+				/**
+				 * {@snippet :
+				 * @MyAnnotation
+				 * public class Example {
+				 *     @AnotherAnnotation
+				 *     private String field;
+				 * }
+				 * }
+				 */
+				public static void foo(Object o) {}
+			}
+			"""
+		);
+		CompilationUnit compilUnit = verifyComments(this.workingCopies[0]);
+		List unitComments = compilUnit.getCommentList();
+		assertEquals("Wrong number of comments", 1, unitComments.size());
+
+		Javadoc javadoc = (Javadoc) unitComments.get(0);
+		TagElement snippetTag = getSnippetTag(javadoc);
+		List<TextElement> frags = snippetTag.fragments();
+		assertEquals("Invalid snippet fragments", 6, frags.size());
+		assertEquals("Invalid content for first Element", " @MyAnnotation" + System.lineSeparator(), frags.get(0).getText());
+		assertEquals("Invalid content for third Element", "     @AnotherAnnotation" + System.lineSeparator(), frags.get(2).getText());
+	}
+
+	public void testSnippetWithTextBlock_5419() throws JavaModelException {
+		this.workingCopies = new ICompilationUnit[1];
+		this.workingCopies[0] = getWorkingCopy(
+			"/Converter_15_1/src/javadoc/X.java",
+			"""
+			package javadoc;
+			public class X {
+				/**
+				 * {@snippet :
+				 *     String json = \"""
+				 *         {
+				 *             "name": "Suby",
+				 *             "value": 42
+				 *         }
+				 *         \""";
+				 * }
+				 */
+				public static void foo(Object object) {}
+			}
+			"""
+		);
+		CompilationUnit compilUnit = verifyComments(this.workingCopies[0]);
+		List unitComments = compilUnit.getCommentList();
+		assertEquals("Wrong number of comments", 1, unitComments.size());
+
+		Javadoc javadoc = (Javadoc) unitComments.get(0);
+		TagElement snippetTag = getSnippetTag(javadoc);
+		assertNotNull("Snippet tag should be present", snippetTag);
+
+		List fragments = snippetTag.fragments();
+		assertFalse("Snippet should have fragments", fragments.isEmpty());
+		ASTNode firstFrag = (ASTNode) fragments.get(0);
+		assertEquals("First fragment should be a TextElement", ASTNode.TEXT_ELEMENT, firstFrag.getNodeType());
+		String text = ((TextElement) firstFrag).getText();
+		assertFalse("TextElement must not contain embedded Javadoc line-leader *",
+				text.matches("(?s).*\\n\\s*\\*.*")); //$NON-NLS-1$
+		assertTrue("TextElement must contain text block content", text.contains("{"));  //$NON-NLS-1$
+		assertTrue("TextElement must contain text block content", text.contains("\"name\": \"Suby\"")); //$NON-NLS-1$
 	}
 }

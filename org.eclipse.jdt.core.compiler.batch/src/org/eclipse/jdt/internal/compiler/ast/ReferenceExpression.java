@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2000, 2025 IBM Corporation and others.
+ * Copyright (c) 2000, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -91,7 +91,7 @@ public class ReferenceExpression extends FunctionalExpression implements IPolyEx
 	MethodBinding syntheticAccessor;	// synthetic accessor for inner-emulation
 	private int depth;
 	private MethodBinding exactMethodBinding; // != null ==> exact method reference.
-	private boolean receiverPrecedesParameters = false;
+	public boolean receiverPrecedesParameters = false;
 	private TypeBinding[] freeParameters; // descriptor parameters as used for method lookup - may or may not include the receiver
 	private boolean checkingPotentialCompatibility;
 	private MethodBinding[] potentialMethods = Binding.NO_METHODS;
@@ -301,7 +301,16 @@ public class ReferenceExpression extends FunctionalExpression implements IPolyEx
 					if (!this.binding.declaringClass.canBeSeenBy(this.enclosingScope)) {
 						if (this.binding.isDefaultMethod())
 							return false; // workaround for bug in MethodHandle lookup, see https://bugs.openjdk.java.net/browse/JDK-8068253
-						return !(this.binding.isFinal() || this.binding.isStatic());
+						if (this.binding.isFinal() || this.binding.isStatic())
+							return false;
+						// Every type mentioned in method handle's descriptor must be accessible from the caller.
+						VisibilityInspector inspector = new VisibilityInspector(this, this.enclosingScope, false);
+						if (!inspector.visible(this.binding.original().returnType.erasure()))
+							return false;
+						for (TypeBinding p : this.binding.original().parameters)
+							if (!inspector.visible(p.erasure()))
+								return false;
+						return true;
 					}
 				}
 			}
@@ -373,21 +382,7 @@ public class ReferenceExpression extends FunctionalExpression implements IPolyEx
 				codeStream.invoke(Opcodes.OPC_invokevirtual, mb, mb.declaringClass);
 				codeStream.pop();
 			}
-			if (this.lhs.isSuper() && !this.actualMethodBinding.isPrivate()) {
-				if (this.lhs instanceof QualifiedSuperReference) {
-					QualifiedSuperReference qualifiedSuperReference = (QualifiedSuperReference) this.lhs;
-					TypeReference qualification = qualifiedSuperReference.qualification;
-					if (qualification.resolvedType.isInterface()) {
-						buffer.append(sourceType.signature());
-					} else {
-						buffer.append(((QualifiedSuperReference) this.lhs).currentCompatibleType.signature());
-					}
-				} else {
-					buffer.append(sourceType.signature());
-				}
-			} else {
-				buffer.append(this.receiverType.signature());
-			}
+			buffer.append(capturedReceiverType().signature());
 			argumentsSize = 1;
 		} else {
 			if (this.isConstructorReference()) {
@@ -511,6 +506,12 @@ public class ReferenceExpression extends FunctionalExpression implements IPolyEx
 		}
 	}
 
+	public TypeBinding capturedReceiverType() {
+		if (this.syntheticAccessor != null)
+			return this.syntheticAccessor.isStatic() ? this.syntheticAccessor.parameters[0] : this.syntheticAccessor.declaringClass;
+		return this.receiverType;
+	}
+
 	@Override
 	public FlowInfo analyseCode(BlockScope currentScope, FlowContext flowContext, FlowInfo flowInfo) {
 		// static methods with receiver value never get here
@@ -521,10 +522,8 @@ public class ReferenceExpression extends FunctionalExpression implements IPolyEx
 			TypeBinding type = this.receiverType.leafComponentType();
 			if (type.isNestedType() &&
 				type instanceof ReferenceBinding && !((ReferenceBinding)type).isStatic()) {
-				if (!type.isLocalType()) {
-					currentScope.tagAsAccessingEnclosingInstanceStateOf((ReferenceBinding)type, false);
-					this.shouldCaptureInstance = true;
-				}
+				currentScope.tagAsAccessingEnclosingInstanceStateOf((ReferenceBinding)type, false);
+				this.shouldCaptureInstance = true;
 				ReferenceBinding allocatedTypeErasure = (ReferenceBinding) type.erasure();
 				if (allocatedTypeErasure.isLocalType()) {
 					((LocalTypeBinding) allocatedTypeErasure).addInnerEmulationDependent(currentScope, false);
@@ -912,9 +911,16 @@ public class ReferenceExpression extends FunctionalExpression implements IPolyEx
 	        		providedLen--; // one parameter is 'consumed' as the receiver
 
 	        		TypeBinding descriptorParameter = this.descriptor.parameters[0];
-	    			if((descriptorParameter.tagBits & TagBits.AnnotationNullable) != 0) { // Note: normal dereferencing of 'unchecked' values is not reported, either
-		    			final TypeBinding receiver = scope.environment().createNonNullAnnotatedType(this.binding.declaringClass);
-    					scope.problemReporter().referenceExpressionArgumentNullityMismatch(this, receiver, descriptorParameter, this.descriptor, -1, NullAnnotationMatching.NULL_ANNOTATIONS_MISMATCH);
+	        		if((descriptorParameter.tagBits & TagBits.AnnotationNonNull) == 0) {
+						NullAnnotationMatching mismatch = (descriptorParameter.tagBits & TagBits.AnnotationNullable) != 0
+								? NullAnnotationMatching.NULL_ANNOTATIONS_MISMATCH : NullAnnotationMatching.NULL_ANNOTATIONS_UNCHECKED;
+						LookupEnvironment environment = scope.environment();
+						ReferenceBinding nonNull = environment.getType(environment.getNonNullAnnotationName());
+						if (nonNull != null) { // tolerate misconfigured annotations
+							AnnotationBinding nnAnnot = environment.createAnnotation(nonNull, Binding.NO_ELEMENT_VALUE_PAIRS);
+							final TypeBinding receiver = environment.createAnnotatedType(this.binding.declaringClass, new AnnotationBinding[] { nnAnnot });
+							reportParameterNullProblem(scope, descriptorParameter, 0, receiver, -1, mismatch);
+						}
 	    			}
 	        	}
 	        	boolean isVarArgs = false;
@@ -927,7 +933,8 @@ public class ReferenceExpression extends FunctionalExpression implements IPolyEx
 	        		len = Math.min(expectedlen, providedLen);
 	        	}
 	    		for (int i = 0; i < len; i++) {
-	    			TypeBinding descriptorParameter = this.descriptor.parameters[i + (this.receiverPrecedesParameters ? 1 : 0)];
+	    			int descriptorIdx = i + (this.receiverPrecedesParameters ? 1 : 0);
+					TypeBinding descriptorParameter = this.descriptor.parameters[descriptorIdx];
 	    			TypeBinding bindingParameter = InferenceContext18.getParameter(this.binding.parameters, i, isVarArgs);
 					TypeBinding bindingParameterToCheck;
 					if (bindingParameter.isPrimitiveType() && !descriptorParameter.isPrimitiveType()) {
@@ -940,7 +947,7 @@ public class ReferenceExpression extends FunctionalExpression implements IPolyEx
 	    			NullAnnotationMatching annotationStatus = NullAnnotationMatching.analyse(bindingParameterToCheck, descriptorParameter, FlowInfo.UNKNOWN);
 	    			if (annotationStatus.isAnyMismatch()) {
 	    				// immediate reporting:
-	    				scope.problemReporter().referenceExpressionArgumentNullityMismatch(this, bindingParameter, descriptorParameter, this.descriptor, i, annotationStatus);
+	    				reportParameterNullProblem(scope, descriptorParameter, descriptorIdx, bindingParameter, i, annotationStatus);
 	    			}
 	    		}
 	    		TypeBinding returnType = this.binding.returnType;
@@ -955,6 +962,20 @@ public class ReferenceExpression extends FunctionalExpression implements IPolyEx
 	    		}
         	}
         }
+	}
+
+	private void reportParameterNullProblem(BlockScope scope, TypeBinding descriptorParameter, int descriptorParamIdx,
+			TypeBinding implParameter, int implIdx, NullAnnotationMatching mismatchKind) {
+		if (this.expectedType instanceof ReferenceBinding expectedRef) {
+			// recover the real inherited method having the constrained parameter
+			for (MethodBinding contract : expectedRef.getFunctionalInterfaceAbstractContracts(scope, argumentsTypeElided())) {
+				if (contract.parameters[descriptorParamIdx] == descriptorParameter) { //$IDENTITY-COMPARISON$
+					scope.problemReporter().referenceExpressionArgumentNullityMismatch(this, implParameter, descriptorParameter,
+							contract, implIdx, mismatchKind);
+					break;
+				}
+			}
+		}
 	}
 
 	private TypeBinding[] descriptorParametersAsArgumentExpressions() {

@@ -1465,4 +1465,68 @@ public void testIssue600_4() {
 			+ "'var' cannot be used with type arguments\n"
 			+ "----------\n");
 }
+public void testIssue5202ArrayDownwardsProjection() {
+	this.runConformTest(
+		new String[] {
+			"ProjectedArrayType.java",
+			"""
+			class ProjectedArrayType {
+				interface Slot<T> {}
+				interface Message<T> {}
+				static class Reading {}
+
+				Slot<? extends Reading> readings;
+
+				<Element> Message<? super Element[]> expose(Slot<Element> source) {
+					return null;
+				}
+
+				void inspectProjection() {
+					var projected = expose(this.readings);
+					projected.toString();
+				}
+			}
+			"""
+		});
+}
+// A type must satisfy every component of '? extends I1 & I2' (JLS 4.5.1), not just one of them
+public void testVarIntersectionBoundContainment() {
+	this.runNegativeTest(
+		new String[] {
+			"X.java",
+			"""
+			interface I1 {}
+			interface I2 {}
+			class C<T extends I1> {}
+			public class X {
+				void foo(C<? extends I2> x) {
+					var y = x;
+					y = new C<I1>();
+				}
+			}
+			"""
+		},
+		"----------\n" +
+		"1. ERROR in X.java (at line 7)\n" +
+		"\ty = new C<I1>();\n" +
+		"\t    ^^^^^^^^^^^\n" +
+		"Type mismatch: cannot convert from C<I1> to C<? extends I1 & I2>\n" +
+		"----------\n");
+}
+public void testGH5699() {
+	this.runConformTest(
+		new String[] {
+			"X.java",
+			"""
+			class A<E> {}
+			public class X {
+				static <T> A<? super T> m(T t) { return null; }
+				void foo(A<?> a) {
+					var v = m(a);
+					v = a;
+				}
+			}
+			"""
+		});
+}
 }

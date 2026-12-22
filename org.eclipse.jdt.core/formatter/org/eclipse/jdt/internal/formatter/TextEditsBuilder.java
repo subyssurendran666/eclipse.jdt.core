@@ -221,8 +221,12 @@ public class TextEditsBuilder extends TokenTraverser {
 				if (!isMarkdown)
 					this.buffer.append(' ');
 				flushBuffer(i);
-				while (i + 1 < this.sourceLimit && this.source.charAt(i + 1) == markerChar)
+				int markerCount = 1;
+				while (i + 1 < this.sourceLimit && this.source.charAt(i + 1) == markerChar
+						&& (!isMarkdown || markerCount < 3)) {
 					i++;
+					markerCount++;
+				}
 				this.counter = i + 1;
 				c = this.source.charAt(i + 1);
 				if ((c != '\r' && c != '\n') || !emptyLine)
@@ -418,11 +422,20 @@ public class TextEditsBuilder extends TokenTraverser {
 			int splitPlace = stringToCheck.indexOf(closingQuotes);
 			if (splitPlace > 0) {
 				// There is no new line because it is already present in the buffer field.
+				String newBuffer = getClosingQuotesBuffer(this.buffer.toString());
 				this.edits.add(getReplaceEdit(position + splitPlace, position + splitPlace,
-						'\\' + this.buffer.toString(), region));
+						'\\' + newBuffer, region));
 			}
 		}
 		return;
+	}
+
+	private String getClosingQuotesBuffer(String curBuffer) {
+		// FOr the closing quote buffer, we want to ensure that there is only a single newline.
+		// But this can't be the case if the line before the last contains an extra newline (one or more).
+		// So we need to strip any extra newline.
+		StringBuilder newBuffer = new StringBuilder (this.options.line_separator + curBuffer.replace(this.options.line_separator, "")); //$NON-NLS-1$
+		return newBuffer.toString();
 	}
 
 	private ReplaceEdit getReplaceEdit(int editStart, int editEnd, String text, IRegion region) {

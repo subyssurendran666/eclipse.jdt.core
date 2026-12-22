@@ -7248,7 +7248,7 @@ public void testBug445227() {
 		"1. WARNING in Bar.java (at line 6)\n" +
 		"	this((Iterable<E>) emptyList());\n" +
 		"	     ^^^^^^^^^^^^^^^^^^^^^^^^^\n" +
-		"Type safety: Unchecked cast from Iterable<Bar.Foo<Bar.Foo<X>>> to Iterable<E>\n" +
+		"Type safety: Unchecked cast from Iterable<capture-Y#0-of X extends Bar.Foo<capture-Y#0-of X>> to Iterable<E>\n" +
 		"----------\n");
 }
 // https://bugs.eclipse.org/bugs/show_bug.cgi?id=446715, [compiler] org.eclipse.jdt.internal.compiler.lookup.TypeSystem.cacheDerivedType
@@ -7755,7 +7755,7 @@ public void testBug446442_6b() {
 		"		return x;\n" +
 		"	};\n" +
 		"	         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n" +
-		"Contradictory null annotations: function type was inferred as \'ArrayList<@NonNull @Nullable Integer> (ArrayList<@Nullable @NonNull Integer>)\', but only one of \'@NonNull\' and \'@Nullable\' can be effective at any location\n" +
+		"Contradictory null annotations: function type was inferred as \'ArrayList<@Nullable @NonNull Integer> (ArrayList<@Nullable @NonNull Integer>)\', but only one of \'@NonNull\' and \'@Nullable\' can be effective at any location\n" +
 		"----------\n" +
 		"5. ERROR in Test.java (at line 17)\n" +
 		"	x.add(null);\n" +
@@ -8259,12 +8259,37 @@ public void testBug459967_Array_constructor_b() {
 		"----------\n");
 }
 public void testBug459967_Array_clone() {
-	runConformTestWithLibs(
+	runNegativeTestWithLibs(
 		new String[] {
 			"X.java",
 			"import org.eclipse.jdt.annotation.*;\n" +
 			"interface FI<T> {\n" +
 			"	T @NonNull[] getArray(T[] orig);" +
+			"}\n" +
+			"public class X {\n" +
+			"	void consumer(FI<String> fis) {}\n" +
+			"	void test() {\n" +
+			"		consumer(String[]::clone);\n" +
+			"	}\n" +
+			"}\n"
+		},
+		getCompilerOptions(),
+		"""
+		----------
+		1. WARNING in X.java (at line 7)
+			consumer(String[]::clone);
+			         ^^^^^^^^^^^^^^^
+		Null type safety: parameter 'this' provided via method descriptor FI<String>.getArray(String[]) needs unchecked conversion to conform to '@NonNull Object'
+		----------
+		""");
+}
+public void testBug459967_Array_clone_fixed() {
+	runConformTestWithLibs(
+		new String[] {
+			"X.java",
+			"import org.eclipse.jdt.annotation.*;\n" +
+			"interface FI<T> {\n" +
+			"	T @NonNull[] getArray(T @NonNull[] orig);" +
 			"}\n" +
 			"public class X {\n" +
 			"	void consumer(FI<String> fis) {}\n" +
@@ -8283,7 +8308,7 @@ public void testBug459967_Array_clone_b() {
 			"X.java",
 			"import org.eclipse.jdt.annotation.*;\n" +
 			"interface FI<T> {\n" +
-			"	@NonNull T @NonNull[] getArray(T[] orig);" +
+			"	@NonNull T @NonNull[] getArray(T @NonNull[] orig);" +
 			"}\n" +
 			"public class X {\n" +
 			"	void consumer(FI<String> fis) {}\n" +
@@ -12635,7 +12660,7 @@ public void testBug489978() {
 		""
 	);
 }
-public void testBug489245() {
+public void testBug489245_info() {
 	Map compilerOptions = getCompilerOptions();
 	compilerOptions.put(CompilerOptions.OPTION_PessimisticNullAnalysisForFreeTypeVariables, JavaCore.INFO);
 	runWarningTestWithLibs(
@@ -12662,7 +12687,8 @@ public void testBug489245() {
 			"\n" +
 			"	static <T> void h(@NonNull T t) {\n" +
 			"		get(() -> {\n" +
-			"			return null; // correctly reported (but twice with the bug)\n" +
+			"			T tmp = null; // correctly reported (but twice with the bug)\n" +
+			"			return tmp;\n" +
 			"		}, t);\n" +
 			"	}\n" +
 			"}\n" +
@@ -12671,10 +12697,47 @@ public void testBug489245() {
 		compilerOptions,
 		"----------\n" +
 		"1. INFO in test\\TestBogusProblemReportOnlyAsInfo.java (at line 21)\n" +
-		"	return null; // correctly reported (but twice with the bug)\n" +
-		"	       ^^^^\n" +
+		"	T tmp = null; // correctly reported (but twice with the bug)\n" +
+		"	        ^^^^\n" +
 		"Null type mismatch (type annotations): \'null\' is not compatible to the free type variable \'T\'\n" +
 		"----------\n"
+	);
+}
+public void testBug489245_improvedNullInference() {
+	Map compilerOptions = getCompilerOptions();
+	compilerOptions.put(CompilerOptions.OPTION_PessimisticNullAnalysisForFreeTypeVariables, JavaCore.INFO);
+	runConformTestWithLibs(
+		true/*flush*/,
+		new String[] {
+			"test/TestBogusProblemReportOnlyAsInfo.java",
+			"package test;\n" +
+			"\n" +
+			"import java.util.function.Supplier;\n" +
+			"\n" +
+			"import org.eclipse.jdt.annotation.NonNull;\n" +
+			"import org.eclipse.jdt.annotation.NonNullByDefault;\n" +
+			"\n" +
+			"@NonNullByDefault\n" +
+			"public class TestBogusProblemReportOnlyAsInfo {\n" +
+			"	static <U> void get(Supplier<U> supplier, @NonNull U defaultValue) {\n" +
+			"	}\n" +
+			"\n" +
+			"	static void f() {\n" +
+			"		get(() -> {\n" +
+			"			return null; // bogus problem report only as info\n" +
+			"		}, \"\");\n" +
+			"	}\n" +
+			"\n" +
+			"	static <T> void h(@NonNull T t) {\n" +
+			"		get(() -> {\n" +
+			"			return null; // no longer a problem with improved null inference\n" +
+			"		}, t);\n" +
+			"	}\n" +
+			"}\n" +
+			"",
+		},
+		compilerOptions,
+		""
 	);
 }
 public void testBug489674() {
@@ -15763,7 +15826,7 @@ public void testBug513495() {
 			"		Function<@Nullable Integer, Object> sam = Integer::intValue;\n" +
 			"		sam.apply(null); // <- NullPointerExpection\n" +
 			"		Function<Integer, Object> sam2 = Integer::intValue;\n" +
-			"		sam2.apply(null); // variation: unchecked, so intentionally no warning reported, but would give NPE too \n" +
+			"		sam2.apply(null); // variation: unchecked, warning above\n" +
 			"	}\n" +
 			"	void wildcards(Class<?>[] params) { // unchecked case with wildcards\n" +
 			"		java.util.Arrays.stream(params).map(Class::getName).toArray(String[]::new);\n" +
@@ -15777,6 +15840,16 @@ public void testBug513495() {
 		"	Function<@Nullable Integer, Object> sam = Integer::intValue;\n" +
 		"	                                          ^^^^^^^^^^^^^^^^^\n" +
 		"Null type mismatch at parameter 'this': required \'@NonNull Integer\' but provided \'@Nullable Integer\' via method descriptor Function<Integer,Object>.apply(Integer)\n" +
+		"----------\n" +
+		"2. WARNING in test\\Test3.java (at line 11)\n" +
+		"	Function<Integer, Object> sam2 = Integer::intValue;\n" +
+		"	                                 ^^^^^^^^^^^^^^^^^\n" +
+		"Null type safety: parameter \'this\' provided via method descriptor Function<Integer,Object>.apply(Integer) needs unchecked conversion to conform to \'@NonNull Integer\'\n" +
+		"----------\n" +
+		"3. WARNING in test\\Test3.java (at line 15)\n" +
+		"	java.util.Arrays.stream(params).map(Class::getName).toArray(String[]::new);\n" +
+		"	                                    ^^^^^^^^^^^^^^\n" +
+		"Null type safety: parameter \'this\' provided via method descriptor Function<Class<?>,String>.apply(Class<?>) needs unchecked conversion to conform to \'@NonNull Class<capture#of ?>\'\n" +
 		"----------\n"
 	);
 }
@@ -20005,5 +20078,702 @@ public void testGH5042b() throws Exception {
 		Nullness annotations are not applicable at this location
 		----------
 		""");
+}
+public void testGH4297_1() {
+	Map options = getCompilerOptions();
+	options.put(JavaCore.COMPILER_PB_NULL_UNCHECKED_CONVERSION, JavaCore.ERROR);
+	runNegativeTestWithLibs(
+		new String[] {
+			"GenericsOrder.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+
+			public class GenericsOrder {
+				public <T extends b & a> void test(@NonNull T my) {
+					my.method(null);
+				}
+
+				public <T extends I> void test(@NonNull T my) {
+					my.method(null); // The call goes through here
+				}
+
+				public static void main(String[] args) {
+					new GenericsOrder().test(String::length); // problem against implicit param 'this'
+				}
+			}
+
+			interface a { int method(@NonNull String a); }
+
+			interface b { int method(String a); }
+
+			interface I extends b, a { }
+			"""
+
+		},
+		options,
+		"""
+		----------
+		1. ERROR in GenericsOrder.java (at line 13)
+			new GenericsOrder().test(String::length); // problem against implicit param 'this'
+			                         ^^^^^^^^^^^^^^
+		Null type safety: parameter 'this' provided via method descriptor b.method(String) needs unchecked conversion to conform to '@NonNull String'
+		----------
+		""");
+}
+public void testGH4297_2() {
+	runNegativeTestWithLibs(new String[] {
+			"GenericsOrder.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+
+			public class GenericsOrder {
+				public <T extends b & a> void test(@NonNull T my) {
+					my.method(null);
+				}
+
+				public <T extends I> void test(@NonNull T my) {
+					my.method(null); // The call goes through here
+				}
+
+				public static void main(String[] args) {
+					new GenericsOrder().test(String::length);
+				}
+			}
+
+			interface a { int method(@NonNull String a); }
+
+			interface b { int method(@Nullable String a); }
+
+			interface I extends b, a { }
+			"""
+
+		},
+		"""
+		----------
+		1. ERROR in GenericsOrder.java (at line 13)
+			new GenericsOrder().test(String::length);
+			                         ^^^^^^^^^^^^^^
+		Null type mismatch at parameter 'this': required '@NonNull String' but provided '@Nullable String' via method descriptor b.method(String)
+		----------
+		""");
+}
+public void testGH4297_3() {
+	Map options = getCompilerOptions();
+	options.put(JavaCore.COMPILER_PB_NULL_UNCHECKED_CONVERSION, JavaCore.ERROR);
+	runNegativeTestWithLibs(
+		new String[] {
+			"GenericsOrder.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+
+			public class GenericsOrder {
+				public <T extends b & a> void test(@NonNull T my) {
+					my.method(null);
+				}
+
+				public <T extends I> void test(@NonNull T my) {
+					my.method(null); // The call goes through here
+				}
+
+				public static void main(String[] args) {
+					new GenericsOrder().test(GenericsOrder::mImpl); // problem against regular param 's'
+				}
+
+				public static int mImpl(@NonNull String s) { return 0; }
+			}
+
+			interface a { int method(@NonNull String a); }
+
+			interface b { int method(String a); }
+
+			interface I extends b, a { }
+			"""
+
+		},
+		options,
+		"""
+		----------
+		1. ERROR in GenericsOrder.java (at line 13)
+			new GenericsOrder().test(GenericsOrder::mImpl); // problem against regular param 's'
+			                         ^^^^^^^^^^^^^^^^^^^^
+		Null type safety: parameter 1 provided via method descriptor b.method(String) needs unchecked conversion to conform to '@NonNull String'
+		----------
+		""");
+}
+public void testGH5070() {
+	runConformTestWithLibs(new String[] {
+			"GenericsOrder.java",
+			"""
+			import org.eclipse.jdt.annotation.NonNull;
+
+			public class GenericsOrder {
+				public <T extends a & b> void test1(T my) { // 1: a & b
+					if (my != null)
+						my.method(null);
+				}
+				public <T extends b & a> void test2(T my) { // 2: b & a
+					if (my != null)
+						my.method(null);
+				}
+			}
+
+			interface a { int method(@NonNull String a); }
+			interface b { int method(String a); }
+			"""
+		},
+		getCompilerOptions(),
+		"");
+}
+public void testGH5070_returnType() {
+	runNegativeTestWithLibs(new String[] {
+			"GenericsOrder.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+
+			public class GenericsOrder {
+				public <T extends a & b & c> @NonNull String test1(T my) { // 1: a & b & c
+					if (my != null)
+						return my.method(null);
+					return "";
+				}
+				public <T extends c & b & a> @NonNull String test2(T my) { // 2: c & b & a
+					if (my != null)
+						return my.method(null);
+					return "";
+				}
+			}
+
+			interface a { String method(@NonNull String a); }
+			interface b { @Nullable String method(@NonNull String a); }
+			interface c { @NonNull String method(@NonNull String a); }
+			"""
+		},
+		getCompilerOptions(),
+		"""
+		----------
+		1. ERROR in GenericsOrder.java (at line 6)
+			return my.method(null);
+			                 ^^^^
+		Null type mismatch: required '@NonNull String' but the provided value is null
+		----------
+		2. ERROR in GenericsOrder.java (at line 11)
+			return my.method(null);
+			                 ^^^^
+		Null type mismatch: required '@NonNull String' but the provided value is null
+		----------
+		""");
+}
+public void testGH5249() {
+	runConformTestWithLibs(true, new String[] {
+			"Test.java",
+			"""
+			import java.util.Collection;
+			import java.util.List;
+
+			public class Test {
+			    private ListValuedMap<String, String> multiMap;
+
+			    public Test() {
+			        List<String> values = multiMap.get("");
+			    }
+
+			    public static interface ListValuedMap<K, V> extends MultiValuedMap<K, V> {
+			        @Override
+			        List<V> get(K key);
+			    }
+
+			    public static interface MultiValuedMap<K, V> {
+			        Collection<V> get(K key);
+			    }
+			}
+			"""
+		},
+		getCompilerOptions(),
+		"");
+}
+public void testGH5249_inheritedBuilders() {
+	String client = """
+		public class Test {
+			Builders.Child build(Builders.ChildBuilder builder) {
+				return builder.build();
+			}
+			Builders.Child buildReversed(Builders.ReversedChildBuilder builder) {
+				return builder.build();
+			}
+		}
+		""";
+	runConformTestWithLibs(new String[] {
+			"Builders.java",
+			"""
+			public class Builders {
+				public static class Parent {}
+				public static class Child extends Parent {}
+				public interface ParentBuilder {
+					Parent build();
+				}
+				public interface GenericBuilder<T> {
+					T build();
+				}
+				public interface ChildBuilder extends ParentBuilder, GenericBuilder<Child> {}
+				public interface ReversedChildBuilder extends GenericBuilder<Child>, ParentBuilder {}
+			}
+			""",
+			"Test.java",
+			client
+		},
+		getCompilerOptions(),
+		"");
+	runConformTestWithLibs(false, new String[] { "Test.java", client }, getCompilerOptions(), "");
+}
+public void testGH5249_inheritedBuilders_variation1() {
+	String client = """
+		import org.eclipse.jdt.annotation.*;
+		public class Test {
+			Builders.@NonNull Child build(Builders.ChildBuilder builder) {
+				return builder.build();
+			}
+			Builders.Child buildReversed(Builders.ReversedChildBuilder builder) {
+				return builder.build();
+			}
+		}
+		""";
+	runConformTestWithLibs(new String[] {
+			"Builders.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+			public class Builders {
+				public static class Parent {}
+				public static class Child extends Parent {}
+				public interface ParentBuilder {
+					@NonNull Parent build();
+				}
+				public interface GenericBuilder<T> {
+					T build();
+				}
+				public interface ChildBuilder extends ParentBuilder, GenericBuilder<Child> {}
+				public interface ReversedChildBuilder extends GenericBuilder<Child>, ParentBuilder {}
+			}
+			""",
+			"Test.java",
+			client
+		},
+		getCompilerOptions(),
+		"");
+	runConformTestWithLibs(false, new String[] { "Test.java", client }, getCompilerOptions(),
+			// TODO: ideally we would avoid this info.
+			// To that end we might remember that `@NonNull` was inferred from overload resolution, not via generics.
+			"""
+			----------
+			1. INFO in Test.java (at line 4)
+				return builder.build();
+				       ^^^^^^^^^^^^^^^
+			Unsafe interpretation of method return type as '@NonNull' based on the receiver type 'Builders.GenericBuilder<Builders.Child>'. Type 'Builders.GenericBuilder<T>' doesn't seem to be designed with null type annotations in mind
+			----------
+			""");
+}
+public void testGH5249_inheritedBuilders_variation2() {
+	String client = """
+		import org.eclipse.jdt.annotation.*;
+		public class Test {
+			Builders.@NonNull Child build(Builders.ChildBuilder builder) {
+				return builder.build();
+			}
+			Builders.Child buildReversed(Builders.ReversedChildBuilder builder) {
+				return builder.build();
+			}
+		}
+		""";
+	runConformTestWithLibs(new String[] {
+			"Builders.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+			public class Builders {
+				public static class Parent {}
+				public static class Child extends Parent {}
+				public interface ParentBuilder {
+					Parent build();
+				}
+				public interface GenericBuilder<T> {
+					@NonNull T build();
+				}
+				public interface ChildBuilder extends ParentBuilder, GenericBuilder<Child> {}
+				public interface ReversedChildBuilder extends GenericBuilder<Child>, ParentBuilder {}
+			}
+			""",
+			"Test.java",
+			client
+		},
+		getCompilerOptions(),
+		"");
+	runConformTestWithLibs(false, new String[] { "Test.java", client }, getCompilerOptions(), "");
+}
+public void testGH5249_inheritedNullAnnotations() {
+	runConformTestWithLibs(new String[] {
+			"Test.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+
+			public class Test {
+				interface ParentBuilder {
+					Object build();
+				}
+				interface NullableBuilder {
+					@Nullable String build();
+				}
+				interface NonNullBuilder {
+					@NonNull String build();
+				}
+				interface Builder extends ParentBuilder, NullableBuilder, NonNullBuilder {}
+				interface ReversedBuilder extends NonNullBuilder, NullableBuilder, ParentBuilder {}
+
+				@NonNull String build(Builder builder) {
+					return builder.build();
+				}
+				@NonNull String buildReversed(ReversedBuilder builder) {
+					return builder.build();
+				}
+			}
+			"""
+		},
+		getCompilerOptions(),
+		"");
+}
+public void testGH5316() throws Exception {
+	runConformTestWithLibs(new String[] {
+			"MyInnocentClass.java",
+			"""
+			import java.util.Map;
+
+			import org.eclipse.jdt.annotation.NonNullByDefault;
+			import org.eclipse.jdt.annotation.Nullable;
+
+			@SuppressWarnings("unused")
+			public class MyInnocentClass {
+				@NonNullByDefault
+				@Nullable
+				private Map<String, String> aTotallyNormalMap;
+			}
+			"""
+		},
+		getCompilerOptions(),
+		"");
+}
+public void testGH5340() throws Exception {
+	runConformTestWithLibs(new String[] {
+		"X.java",
+		"""
+		import org.eclipse.jdt.annotation.*;
+		import java.util.*;
+		import java.util.stream.*;
+		public class X {
+			void test(String[] array) {
+				List<@NonNull Object> tokens = Arrays.stream(array)
+					.map(string -> {
+							if (string.isEmpty())
+								return null;
+							return new Object();
+						})
+					.filter(Objects::nonNull)
+					.collect(Collectors.toList());
+			}
+		}
+		"""
+		},
+		getCompilerOptions(),
+		"");
+}
+public void testIssue5391() throws Exception {
+	runConformTestWithLibs(new String[] {
+			"Repro.java",
+			"""
+			import java.util.ArrayList;
+			import java.util.List;
+
+			public class Repro<T> {
+				class Node {}
+
+				void m(Node start) {
+					List<Node> list = new ArrayList<>();
+					list.add(start);
+				}
+			}
+			"""
+		},
+		getCompilerOptions(),
+		"");
+}
+public void testIssue5391a() throws Exception {
+	runConformTestWithLibs(new String[] {
+			"Repro.java",
+			"""
+			import java.util.List;
+			import org.eclipse.jdt.annotation.*;
+
+			interface MyList<X> extends List<X> {
+				@Override
+				boolean add(@Nullable X x);
+			}
+			public class Repro<T> {
+				class Node {}
+
+				void m(Node start, MyList<Node> list) {
+					list.add(start);
+				}
+			}
+			"""
+		},
+		getCompilerOptions(),
+		"");
+}
+public void testIssue5387_orig() throws Exception {
+	runConformTestWithLibs(new String[] {
+			"Repro.java",
+			"""
+			interface JavaxQuery {}
+			interface TypedQuery<X> extends JavaxQuery {}
+			interface HibernateQuery<S>  extends TypedQuery<S>{}
+			interface QueryProducer {
+				<R> HibernateQuery<R> createNamedQuery(String name, Class<R> resultClass);
+			}
+			interface EntityManager {
+			    <T> TypedQuery<T> createNamedQuery(String name, Class<T> resultClass);
+			}
+			interface HibernateEntityManager extends EntityManager, QueryProducer {}
+
+			interface Session extends EntityManager, HibernateEntityManager {
+				<T> HibernateQuery<T> createNamedQuery(String name, Class<T> resultType);
+			}
+			public class Repro {
+			    void test(Session session) {
+			        HibernateQuery<Object[]> query = session.createNamedQuery("x", Object[].class);
+			    }
+			}
+			"""
+		},
+		getCompilerOptions(),
+		"");
+}
+public void testIssue5387_tweaked() throws Exception {
+	// + avoid inference problem regarding different return types
+	// + add problematic null annotation so that weakerTypes() has annotations to merge
+	runNegativeTestWithLibs(new String[] {
+			"Repro.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+			interface JavaxQuery {}
+			interface TypedQuery<X> extends JavaxQuery {}
+			interface HibernateQuery<S>  extends TypedQuery<S>{}
+			interface QueryProducer {
+				<R> HibernateQuery<R> createNamedQuery(String name, Class<R> resultClass);
+			}
+			interface EntityManager {
+			    <T> HibernateQuery<T> createNamedQuery(String name, Class<@Nullable T> resultClass);
+			}
+			interface I2 {
+				<T> HibernateQuery<T> createNamedQuery(String name, Class<T> resultType);
+			}
+			interface Session extends EntityManager, I2 {
+			}
+			public class Repro {
+			    void test(Session session) {
+			        HibernateQuery<Object[]> query = session.createNamedQuery("x", Object[].class);
+			    }
+			}
+			"""
+		},
+		getCompilerOptions(),
+		"""
+		----------
+		1. INFO in Repro.java (at line 18)
+			HibernateQuery<Object[]> query = session.createNamedQuery("x", Object[].class);
+			                                                               ^^^^^^^^^^^^^^
+		Unsafe null type conversion (type annotations): The value of type 'Class<Object @NonNull[]>' is made accessible using the less-annotated type 'Class<Object @NonNull[]>'
+		----------
+		""");
+}
+public void testIssue5387_tweaked2() throws Exception {
+	// + avoid inference problem regarding different return types
+	// + add problematic null annotation so that weakerTypes() has annotations to merge
+	// + one more array dimension
+	runNegativeTestWithLibs(new String[] {
+			"Repro.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+			interface JavaxQuery {}
+			interface TypedQuery<X> extends JavaxQuery {}
+			interface HibernateQuery<S>  extends TypedQuery<S>{}
+			interface QueryProducer {
+				<R> HibernateQuery<R> createNamedQuery(String name, Class<R> resultClass);
+			}
+			interface EntityManager {
+			    <T> HibernateQuery<T> createNamedQuery(String name, Class<@Nullable T> resultClass);
+			}
+			interface I2 {
+				<T> HibernateQuery<T> createNamedQuery(String name, Class<T> resultType);
+			}
+			interface Session extends EntityManager, I2 {
+			}
+			public class Repro {
+			    void test(Session session, Class<Object[]@NonNull[]> clazz) {
+			        HibernateQuery<Object[][]> query = session.createNamedQuery("x", clazz);
+			    }
+			}
+			"""
+		},
+		getCompilerOptions(),
+		"""
+		----------
+		1. WARNING in Repro.java (at line 18)
+			HibernateQuery<Object[][]> query = session.createNamedQuery("x", clazz);
+			                                                                 ^^^^^
+		Null type safety (type annotations): The expression of type 'Class<Object [] @NonNull[]>' needs unchecked conversion to conform to 'Class<Object @Nullable[] @NonNull[]>'
+		----------
+		""");
+}
+public void testGH5597() throws Exception {
+	runNegativeTestWithLibs(new String[] {
+			"X.java",
+			"""
+			import org.eclipse.jdt.annotation.*;
+			public class X {
+				interface Box<T> { T get(); }
+				static class TypeLiteral<T> {}
+				static <K> String m1(@NonNull TypeLiteral<K> k) { return "1"; }
+				static <K, V> String m2(@NonNull TypeLiteral<K> k, @NonNull TypeLiteral<V> v) { return "2"; }
+				String ok(Box<? extends @NonNull TypeLiteral<?>> b, Box<@NonNull ? extends TypeLiteral<?>> b2) {
+					return m1(b.get()) + m2(b.get(), b.get()) + m1(b2.get()) + m2(b2.get(), b2.get());
+				}
+				String bad(Box<? extends @Nullable TypeLiteral<?>> b, Box<@Nullable ? extends TypeLiteral<?>> b2) {
+					return m1(b.get()) + m1(b2.get());
+				}
+			}
+			"""
+		},
+		getCompilerOptions(),
+		"""
+		----------
+		1. ERROR in X.java (at line 11)
+			return m1(b.get()) + m1(b2.get());
+			          ^^^^^^^
+		Null type mismatch (type annotations): required 'X.@NonNull TypeLiteral<capture#of ?>' but this expression has type 'capture#of ? extends X.@Nullable TypeLiteral<?>'
+		----------
+		2. ERROR in X.java (at line 11)
+			return m1(b.get()) + m1(b2.get());
+			                        ^^^^^^^^
+		Null type mismatch (type annotations): required 'X.@NonNull TypeLiteral<capture#of ?>' but this expression has type '@Nullable capture#of ? extends X.TypeLiteral<?>'
+		----------
+		""");
+}
+
+public void testIssue_JDK8221301_pos() {
+	// see https://github.com/eclipse-jdt/eclipse.jdt.core/pull/5681
+	Map<String,String> compilerOptions = getCompilerOptions();
+	compilerOptions.put(CompilerOptions.OPTION_ReportUncheckedTypeOperation, CompilerOptions.IGNORE);
+	compilerOptions.put(CompilerOptions.OPTION_ReportNonNullTypeVariableFromLegacyInvocation, CompilerOptions.IGNORE);
+	compilerOptions.put(CompilerOptions.OPTION_ReportNullUncheckedConversion, CompilerOptions.ERROR);
+	runConformTestWithLibs(new String[] { "X.java",
+			"""
+			import java.util.*;
+			import org.eclipse.jdt.annotation.*;
+			public class X {
+
+			  static class Pair<A, B> {
+			    static <A, B> Pair<A, B> of(A a, B b) {
+			      throw new RuntimeException();
+			    }
+			  }
+
+			  Pair<String, @NonNull String> m() {
+				  List<@NonNull String> nns = new ArrayList<>();
+				  return
+				  List.of(
+				      Pair.of("a", nns.get(0)), Pair.of("a", nns.get(1)), Pair.of("a", nns.get(0)), Pair.of("a", nns.get(0))).get(0);
+			  }
+			}
+			"""
+			},
+			compilerOptions,
+			"");
+}
+public void testIssue_JDK8221301_neg() {
+	// see https://github.com/eclipse-jdt/eclipse.jdt.core/pull/5681
+	Map<String,String> compilerOptions = getCompilerOptions();
+	compilerOptions.put(CompilerOptions.OPTION_ReportUncheckedTypeOperation, CompilerOptions.IGNORE);
+	compilerOptions.put(CompilerOptions.OPTION_ReportNonNullTypeVariableFromLegacyInvocation, CompilerOptions.IGNORE);
+	compilerOptions.put(CompilerOptions.OPTION_ReportNullUncheckedConversion, CompilerOptions.ERROR);
+	runNegativeTestWithLibs(new String[] { "X.java",
+			"""
+			import java.util.*;
+			import org.eclipse.jdt.annotation.*;
+			public class X {
+
+			  static class Pair<A, B> {
+			    static <A, B> Pair<A, B> of(A a, B b) {
+			      throw new RuntimeException();
+			    }
+			  }
+
+			  Pair<String, @NonNull String> m() {
+				  List<@NonNull String> nns = new ArrayList<>();
+				  List<@Nullable String> nus = new ArrayList<>();
+				  return
+				  List.of(
+				      Pair.of("a", nns.get(0)), Pair.of("a", nns.get(1)), Pair.of("a", nus.get(0)), Pair.of("a", nns.get(0))).get(0);
+			  }
+			}
+			"""
+			},
+			compilerOptions,
+			"""
+			----------
+			1. ERROR in X.java (at line 16)
+				Pair.of("a", nns.get(0)), Pair.of("a", nns.get(1)), Pair.of("a", nus.get(0)), Pair.of("a", nns.get(0))).get(0);
+				                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+			Null type safety (type annotations): The expression of type 'X.Pair<String,String>' needs unchecked conversion to conform to 'X.Pair<String,@NonNull String>'
+			----------
+			""");
+}
+public void testIssue5624_nullableVarargOrder() {
+	runConformTestWithLibs(new String[] { "X.java",
+			"""
+			import java.util.Arrays;
+			import org.eclipse.jdt.annotation.*;
+
+			public class X {
+				void test(@NonNull String a, @Nullable String b) {
+					Arrays.asList(a, a, b);
+					Arrays.asList(b, a, a);
+				}
+			}
+			"""
+			},
+			getCompilerOptions(),
+			"");
+}
+public void testIssue5624_nullablePolyVarargs() {
+	Map<String, String> options = getCompilerOptions();
+	options.put(CompilerOptions.OPTION_ReportNullUncheckedConversion, CompilerOptions.ERROR);
+	runNegativeTestWithLibs(new String[] { "X.java",
+			"""
+			import static java.util.Collections.singletonList;
+			import java.util.Arrays;
+			import org.eclipse.jdt.annotation.*;
+
+			public class X {
+				void test(@NonNull String a, @Nullable String b) {
+					Arrays.asList(singletonList(b), singletonList(b), singletonList(a));
+				}
+			}
+			"""
+			},
+			options,
+			"""
+			----------
+			1. ERROR in X.java (at line 7)
+				Arrays.asList(singletonList(b), singletonList(b), singletonList(a));
+				                                                  ^^^^^^^^^^^^^^^^
+			Null type safety (type annotations): The expression of type 'List<String>' needs unchecked conversion to conform to 'List<@Nullable String>'
+			----------
+			""");
 }
 }

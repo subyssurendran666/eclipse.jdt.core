@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2000, 2025 IBM Corporation and others.
+ * Copyright (c) 2000, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -61,6 +61,7 @@ import org.eclipse.jdt.internal.compiler.IErrorHandlingPolicy;
 import org.eclipse.jdt.internal.compiler.IProblemFactory;
 import org.eclipse.jdt.internal.compiler.ast.CompilationUnitDeclaration;
 import org.eclipse.jdt.internal.compiler.batch.FileSystem.Classpath;
+import org.eclipse.jdt.internal.compiler.batch.FileSystem.Classpath.PathKind;
 import org.eclipse.jdt.internal.compiler.batch.ModuleFinder.AddExport;
 import org.eclipse.jdt.internal.compiler.classfmt.ClassFileConstants;
 import org.eclipse.jdt.internal.compiler.classfmt.ClassFileReader;
@@ -1715,6 +1716,20 @@ public boolean compile(String[] argv) {
 	return false;
 }
 
+private static final Set<String> LONG_OPTIONS_WITH_ARGUMENT = Set.of("--add-exports", "--add-modules", "--add-reads", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+		"--limit-modules", "--module-path", "--module-source-path", "--module-version", "--patch-module", //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$ //$NON-NLS-5$
+		"--processor-module-path", "--release", "--system", "--upgrade-module-path"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$ //$NON-NLS-4$
+
+public static String[] splitLongOption(String argument) {
+	if (argument.startsWith("--")) { //$NON-NLS-1$
+		int separator = argument.indexOf('=');
+		if (separator > 0 && LONG_OPTIONS_WITH_ARGUMENT.contains(argument.substring(0, separator))) {
+			return new String[] { argument.substring(0, separator), argument.substring(separator + 1) };
+		}
+	}
+	return null;
+}
+
 /*
 Decode the command line arguments
  */
@@ -1849,6 +1864,18 @@ public void configure(String[] argv) {
 		}
 
 		currentArg = newCommandLineArgs[index];
+		String[] nameAndValue = mode == DEFAULT ? splitLongOption(currentArg) : null;
+		if (nameAndValue != null) {
+			String[] splitArgs = new String[argCount + 1];
+			System.arraycopy(newCommandLineArgs, 0, splitArgs, 0, index);
+			splitArgs[index] = nameAndValue[0];
+			splitArgs[index + 1] = nameAndValue[1];
+			System.arraycopy(newCommandLineArgs, index + 1, splitArgs, index + 2, argCount - index - 1);
+			newCommandLineArgs = splitArgs;
+			this.expandedCommandLine = splitArgs;
+			argCount++;
+			currentArg = nameAndValue[0];
+		}
 
 		switch(mode) {
 			case DEFAULT :
@@ -3072,6 +3099,9 @@ private String optionStringToVersion(String currentArg) {
 		case "26": //$NON-NLS-1$
 		case "26.0": //$NON-NLS-1$
 			return CompilerOptions.VERSION_26;
+		case "27": //$NON-NLS-1$
+		case "27.0": //$NON-NLS-1$
+			return CompilerOptions.VERSION_27;
 		default:
 			return null;
 	}
@@ -3388,7 +3418,7 @@ public File getJavaHome() {
 public FileSystem getLibraryAccess() {
 	FileSystem nameEnvironment = new FileSystem(this.checkedClasspaths, this.filenames,
 					this.annotationsFromClasspath && CompilerOptions.ENABLED.equals(this.options.get(CompilerOptions.OPTION_AnnotationBasedNullAnalysis)),
-					this.limitedModules);
+					this.limitedModules, this.err);
 	nameEnvironment.module = this.module;
 	processAddonModuleOptions(nameEnvironment);
 	return nameEnvironment;
@@ -3420,6 +3450,7 @@ protected ArrayList<Classpath> handleBootclasspath(ArrayList<String> bootclasspa
 			throw new IllegalArgumentException(this.bind("configure.invalidSystem", this.javaHomeCache.toString())); //$NON-NLS-1$
 		}
 	}
+	result.forEach(p -> p.setPathKind(PathKind.BOOT));
 	return result;
 }
 private void processAddonModuleOptions(FileSystem env) {
@@ -3507,6 +3538,7 @@ protected ArrayList<FileSystem.Classpath> handleModulepath(String arg) {
 			}
 		}
 	}
+	result.forEach(p -> p.setPathKind(PathKind.MODULE));
 	// TODO: What about chained jars from MANIFEST.MF? Check with spec
 	return result;
 }
@@ -3526,6 +3558,7 @@ protected ArrayList<FileSystem.Classpath> handleModuleSourcepath(String arg) {
 
 				List<Classpath> modules = ModuleFinder.findModules(dir, this.destinationPath, getNewParser(), this.options, false, this.releaseVersion);
 				for (Classpath classpath : modules) {
+					classpath.setPathKind(PathKind.MODULE_SOURCE);
 					result.add(classpath);
 					Path modLocation = Paths.get(classpath.getPath()).toAbsolutePath();
 					String destPath = classpath.getDestinationPath();
@@ -3649,6 +3682,7 @@ protected ArrayList<FileSystem.Classpath> handleClasspath(ArrayList<String> clas
 		String currentPath = current.getPath();
 		if (knownNames.get(currentPath) == null) {
 			knownNames.put(currentPath, current);
+			current.setPathKind(PathKind.CP);
 			result.add(current);
 			List<Classpath> linkedJars = current.fetchLinkedJars(problemReporter);
 			if (linkedJars != null) {
@@ -3704,6 +3738,7 @@ protected ArrayList<FileSystem.Classpath> handleEndorseddirs(ArrayList<String> e
 									file.getAbsolutePath(),
 									null, null, this.options, this.releaseVersion);
 						if (classpath != null) {
+							classpath.setPathKind(PathKind.ENDORSED);
 							result.add(classpath);
 						}
 					}
@@ -3765,6 +3800,7 @@ protected ArrayList<FileSystem.Classpath> handleExtdirs(ArrayList<String> extdir
 									file.getAbsolutePath(),
 									null, null, this.options, this.releaseVersion);
 						if (classpath != null) {
+							classpath.setPathKind(PathKind.EXT);
 							result.add(classpath);
 						}
 					}
@@ -5197,8 +5233,9 @@ protected void setPaths(ArrayList<String> bootclasspaths,
 	if (this.releaseVersion != null && this.complianceLevel < jdkLevel) {
 		// TODO: Revisit for access rules
 		allPaths = new ArrayList<>();
-		allPaths.add(
-				FileSystem.getOlderSystemRelease(this.javaHomeCache.getAbsolutePath(), this.releaseVersion, null));
+		Classpath olderSystemRelease = FileSystem.getOlderSystemRelease(this.javaHomeCache.getAbsolutePath(), this.releaseVersion, null);
+		olderSystemRelease.setPathKind(PathKind.RELEASE);
+		allPaths.add(olderSystemRelease);
 	} else {
 		allPaths = handleBootclasspath(bootclasspaths, customEncoding);
 	}

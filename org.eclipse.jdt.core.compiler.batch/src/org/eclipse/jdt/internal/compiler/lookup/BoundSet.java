@@ -53,9 +53,9 @@ class BoundSet {
 	 * These are internally stored in three sets, one for each of the relations.
 	 */
 	private static class ThreeSets {
-		Set<TypeBound> superBounds;
+		Set<TypeBound> lowerBounds;
 		Set<TypeBound> sameBounds;
-		Set<TypeBound> subBounds;
+		Set<TypeBound> upperBounds;
 		TypeBinding	instantiation;
 		Set<InferenceVariable> dependencies;
 		public ThreeSets() {
@@ -75,25 +75,25 @@ class BoundSet {
 		}
 		private boolean addBound1(TypeBound bound) {
 			switch (bound.relation) {
-				case ReductionResult.SUPERTYPE:
-					if (this.superBounds == null) this.superBounds = new LinkedHashSet<>();
-					return this.superBounds.add(bound);
+				case ReductionResult.SUPERTYPE: // α :> T defines a lower bound for α
+					if (this.lowerBounds == null) this.lowerBounds = new LinkedHashSet<>();
+					return this.lowerBounds.add(bound);
 				case ReductionResult.SAME:
 					if (this.sameBounds == null) this.sameBounds = new LinkedHashSet<>();
 					return this.sameBounds.add(bound);
-				case ReductionResult.SUBTYPE:
-					if (this.subBounds == null) this.subBounds = new LinkedHashSet<>();
-					return this.subBounds.add(bound);
+				case ReductionResult.SUBTYPE: // α <: T defines an upper bound for α
+					if (this.upperBounds == null) this.upperBounds = new LinkedHashSet<>();
+					return this.upperBounds.add(bound);
 				default:
 					throw new IllegalArgumentException("Unexpected bound relation in : " + bound); //$NON-NLS-1$
 			}
 		}
-		// pre: this.superBounds != null
+		// pre: this.lowerBounds != null
 		public TypeBinding[] lowerBounds(boolean onlyProper, InferenceVariable variable) {
-			TypeBinding[] boundTypes = new TypeBinding[this.superBounds.size()];
+			TypeBinding[] boundTypes = new TypeBinding[this.lowerBounds.size()];
 			long nullHints = variable.nullHints;
 			int i = 0;
-			for (TypeBound current : this.superBounds) {
+			for (TypeBound current : this.lowerBounds) {
 				TypeBinding boundType = current.right;
 				if (!onlyProper || boundType.isProperType(true)) {
 					boundTypes[i++] = boundType;
@@ -108,30 +108,21 @@ class BoundSet {
 			InferenceContext18.sortTypes(boundTypes);
 			return boundTypes;
 		}
-		// pre: this.subBounds != null
+		// pre: this.upperBounds != null
 		public TypeBinding[] upperBounds(boolean onlyProper, InferenceVariable variable) {
-			TypeBinding[] rights = new TypeBinding[this.subBounds.size()];
-			TypeBinding simpleUpper = null;
-			Iterator<TypeBound> it = this.subBounds.iterator();
+			TypeBinding[] rights = new TypeBinding[this.upperBounds.size()];
+			Iterator<TypeBound> it = this.upperBounds.iterator();
 			long nullHints = variable.nullHints;
 			int i = 0;
 			while(it.hasNext()) {
 				TypeBinding right=it.next().right;
 				if (!onlyProper || right.isProperType(true)) {
-					if (right instanceof ReferenceBinding) {
-						rights[i++] = right;
-						nullHints |= right.tagBits & TagBits.AnnotationNullMASK;
-					} else {
-						if (simpleUpper != null)
-							return Binding.NO_TYPES; // shouldn't
-						simpleUpper = right;
-					}
+					rights[i++] = right;
+					nullHints |= right.tagBits & TagBits.AnnotationNullMASK;
 				}
 			}
 			if (i == 0)
-				return simpleUpper != null ? new TypeBinding[] { simpleUpper } : Binding.NO_TYPES;
-			if (i == 1 && simpleUpper != null)
-				return new TypeBinding[] { simpleUpper }; // no nullHints since not a reference type
+				return Binding.NO_TYPES;
 			if (i < rights.length)
 				System.arraycopy(rights, 0, rights=new TypeBinding[i], 0, i);
 			useNullHints(nullHints, rights, variable.environment);
@@ -141,18 +132,18 @@ class BoundSet {
 		/** Total number of type bounds in this container. */
 		public int size() {
 			int size = 0;
-			if (this.superBounds != null)
-				size += this.superBounds.size();
+			if (this.lowerBounds != null)
+				size += this.lowerBounds.size();
 			if (this.sameBounds != null)
 				size += this.sameBounds.size();
-			if (this.subBounds != null)
-				size += this.subBounds.size();
+			if (this.upperBounds != null)
+				size += this.upperBounds.size();
 			return size;
 		}
 		public int flattenInto(TypeBound[] collected, int idx) {
-			if (this.superBounds != null) {
-				int len = this.superBounds.size();
-				System.arraycopy(this.superBounds.toArray(), 0, collected, idx, len);
+			if (this.lowerBounds != null) {
+				int len = this.lowerBounds.size();
+				System.arraycopy(this.lowerBounds.toArray(), 0, collected, idx, len);
 				idx += len;
 			}
 			if (this.sameBounds != null) {
@@ -160,21 +151,21 @@ class BoundSet {
 				System.arraycopy(this.sameBounds.toArray(), 0, collected, idx, len);
 				idx += len;
 			}
-			if (this.subBounds != null) {
-				int len = this.subBounds.size();
-				System.arraycopy(this.subBounds.toArray(), 0, collected, idx, len);
+			if (this.upperBounds != null) {
+				int len = this.upperBounds.size();
+				System.arraycopy(this.upperBounds.toArray(), 0, collected, idx, len);
 				idx += len;
 			}
 			return idx;
 		}
 		public ThreeSets copy() {
 			ThreeSets copy = new ThreeSets();
-			if (this.superBounds != null)
-				copy.superBounds = new LinkedHashSet<>(this.superBounds);
+			if (this.lowerBounds != null)
+				copy.lowerBounds = new LinkedHashSet<>(this.lowerBounds);
 			if (this.sameBounds != null)
 				copy.sameBounds = new LinkedHashSet<>(this.sameBounds);
-			if (this.subBounds != null)
-				copy.subBounds = new LinkedHashSet<>(this.subBounds);
+			if (this.upperBounds != null)
+				copy.upperBounds = new LinkedHashSet<>(this.upperBounds);
 			copy.instantiation = this.instantiation;
 			if (this.dependencies != null) {
 				copy.dependencies = new LinkedHashSet<>(this.dependencies);
@@ -197,8 +188,8 @@ class BoundSet {
 					}
 				}
 			}
-			if (this.subBounds != null) {
-				Iterator<TypeBound> it = this.subBounds.iterator();
+			if (this.upperBounds != null) {
+				Iterator<TypeBound> it = this.upperBounds.iterator();
 				while(it.hasNext()) {
 					TypeBinding boundType = it.next().right;
 					if ((boundType).isProperType(true)) {
@@ -216,8 +207,8 @@ class BoundSet {
 					}
 				}
 			}
-			if (this.superBounds != null) {
-				Iterator<TypeBound> it = this.superBounds.iterator();
+			if (this.lowerBounds != null) {
+				Iterator<TypeBound> it = this.lowerBounds.iterator();
 				while(it.hasNext()) {
 					TypeBinding boundType = it.next().right;
 					if ((boundType).isProperType(true)) {
@@ -265,12 +256,12 @@ class BoundSet {
 				for (TypeBound bound : this.sameBounds)
 					nullHints |= bound.nullHints;
 			}
-			if (this.superBounds != null) {
-				for (TypeBound bound : this.superBounds)
+			if (this.lowerBounds != null) {
+				for (TypeBound bound : this.lowerBounds)
 					nullHints |= bound.nullHints;
 			}
-			if (this.subBounds != null) {
-				for (TypeBound bound : this.subBounds)
+			if (this.upperBounds != null) {
+				for (TypeBound bound : this.upperBounds)
 					nullHints |= bound.nullHints;
 			}
 			if (nullHints == TagBits.AnnotationNullMASK) // on contradiction remove null type annotations
@@ -315,7 +306,7 @@ class BoundSet {
 	 * <dl>
 	 * <dt>captures<dd>IC18.resumeSuspendedInference() will reset these to avoid captures from nested
 	 * 	inference spilling blindly into the current inference.<br>
-	 *  {@link InferenceContext18#collectDependencies(BoundSet, boolean, boolean[])} considers only "local" {@link #captures}.
+	 *  {@link InferenceContext18#collectDependencies(BoundSet)} considers only "local" {@link #captures}.
 	 * <dt>allCaptures<dd>Still {@link #hasCaptureBound(Set)} and {@link #incorporate(InferenceContext18)} will
 	 * 	operate on {@link #allCaptures}.
 	 */
@@ -327,6 +318,7 @@ class BoundSet {
 	private TypeBound[] unincorporatedBounds = new TypeBound[8];
 	private int unincorporatedBoundsCount = 0;
 	private final TypeBound[] mostRecentBounds = new TypeBound[4]; // for quick & dirty duplicate elimination
+	public boolean isRecordPatternInference;
 
 	public BoundSet() {}
 
@@ -379,14 +371,11 @@ class BoundSet {
 		if (this.unincorporatedBoundsCount > 0)
 			System.arraycopy(this.unincorporatedBounds, 0, copy.unincorporatedBounds = new TypeBound[this.unincorporatedBounds.length], 0, this.unincorporatedBounds.length);
 		copy.unincorporatedBoundsCount = this.unincorporatedBoundsCount;
+		copy.isRecordPatternInference = this.isRecordPatternInference;
 		return copy;
 	}
 
 	public void addBound(TypeBound bound, LookupEnvironment environment) {
-		if (InferenceContext18.DEBUG) {
-			System.out.println("Adding "+bound); //$NON-NLS-1$
-		}
-
 		if (bound.relation == ReductionResult.SUBTYPE && bound.right.id == TypeIds.T_JavaLangObject)
 			return;
 		if (bound.left == bound.right) //$IDENTITY-COMPARISON$
@@ -418,6 +407,9 @@ class BoundSet {
 		if (three == null)
 			this.boundsPerVariable.put(variable, (three = new ThreeSets()));
 		if (three.addBound(bound)) {
+			if (InferenceContext18.DEBUG) {
+				System.out.println("Added "+bound); //$NON-NLS-1$
+			}
 			int unincorporatedBoundsLength = this.unincorporatedBounds.length;
 			if (this.unincorporatedBoundsCount >= unincorporatedBoundsLength)
 				System.arraycopy(this.unincorporatedBounds, 0, this.unincorporatedBounds = new TypeBound[unincorporatedBoundsLength * 2], 0, unincorporatedBoundsLength);
@@ -428,12 +420,17 @@ class BoundSet {
 				three.setInstantiation(typeBinding, variable, environment);
 			if (bound.right instanceof InferenceVariable) {
 				// for a dependency between two IVs make a note about the inverse bound.
-				// this should be needed to determine IV dependencies independent of direction.
-				// TODO: so far no test could be identified which actually needs it ...
-				InferenceVariable rightIV = (InferenceVariable) bound.right.prototype();
-				three = this.boundsPerVariable.get(rightIV);
-				if (three == null)
-					this.boundsPerVariable.put(rightIV, (three = new ThreeSets()));
+				int relation = switch (bound.relation) {
+					case ReductionResult.SUBTYPE -> ReductionResult.SUPERTYPE;
+					case ReductionResult.SUPERTYPE -> ReductionResult.SUBTYPE;
+					case ReductionResult.SAME -> this.isRecordPatternInference ? -1 : ReductionResult.SAME;
+					default -> -1;
+				};
+				if (relation != -1) {
+					InferenceVariable rightIV = (InferenceVariable) bound.right.prototype();
+					three = this.boundsPerVariable.computeIfAbsent(rightIV, k -> new ThreeSets());
+					three.addBound(new TypeBound(rightIV, bound.left, relation, bound.isSoft));
+				}
 			}
 		}
 	}
@@ -600,8 +597,11 @@ class BoundSet {
 						mostRecentFormulas[1] = mostRecentFormulas[0];
 						mostRecentFormulas[0] = newConstraint;
 
-						if (!reduceOneConstraint(context, newConstraint))
+						if (!reduceOneConstraint(context, newConstraint)) {
+							if (InferenceContext18.DEBUG)
+								System.out.println("Incorporation failed to reduce new constraint "+newConstraint); //$NON-NLS-1$
 							return false;
+						}
 
 						if (analyzeNull) {
 							// not per JLS: if the new constraint relates types where at least one has a null annotations,
@@ -619,8 +619,11 @@ class BoundSet {
 					}
 					if (deriveTypeArgumentConstraints) {
 						for (ConstraintTypeFormula typeArgumentConstraint : deriveTypeArgumentConstraints(bound1, bound2, context)) {
-							if (!reduceOneConstraint(context, typeArgumentConstraint))
+							if (!reduceOneConstraint(context, typeArgumentConstraint)) {
+								if (InferenceContext18.DEBUG)
+									System.out.println("Incorporation failed to reduce new constraint "+newConstraint); //$NON-NLS-1$
 								return false;
+							}
 						}
 					}
 					if (iteration == 2) {
@@ -668,14 +671,14 @@ class BoundSet {
 									return false;
 							}
 						}
-						if (three.subBounds != null) {
+						if (three.upperBounds != null) {
 							TypeBinding bi1 = pi.firstBound;
 							if (bi1 == null) {
 								bi1 = context.object; // implicit bound
 							}
 							// If Bi is Object, α <: R implies ⟨T <: R⟩	(extends wildcard)
 							// α <: R implies ⟨θ Bi <: R⟩				(else)
-							it = three.subBounds.iterator();
+							it = three.upperBounds.iterator();
 							while (it.hasNext()) {
 								TypeBound bound = it.next();
 								if (!(bound.right instanceof InferenceVariable)) {
@@ -691,20 +694,24 @@ class BoundSet {
 										System.arraycopy(otherBounds, 0, allBounds, 1, n-1);
 										bi = context.environment.createIntersectionType18(allBounds);
 									}
-									if (addTypeBoundsFromWildcardBound(context, theta, wildcardBinding.boundKind, t, r, bi))
+									ReductionResult result = addTypeBoundsFromWildcardBound(context, theta, wildcardBinding.boundKind, t, r, bi);
+									if (result == ReductionResult.FALSE)
+										return false;
+									else if (result == ReductionResult.TRUE)
 										capturesToRemove.add(gAlpha);
 								}
 							}
 						}
-						if (three.superBounds != null) {
+						if (three.lowerBounds != null) {
 							//  R <: α implies ⟨R <: T⟩  (super wildcard)
 							//  R <: α implies false	 (else)
-							it = three.superBounds.iterator();
+							it = three.lowerBounds.iterator();
 							while (it.hasNext()) {
 								TypeBound bound = it.next();
 								if (!(bound.right instanceof InferenceVariable)) {
 									if (wildcardBinding.boundKind == Wildcard.SUPER) {
-										reduceOneConstraint(context, ConstraintTypeFormula.create(bound.right, t, ReductionResult.SUBTYPE));
+										if (!reduceOneConstraint(context, ConstraintTypeFormula.create(bound.right, t, ReductionResult.SUBTYPE)))
+											return false;
 										capturesToRemove.add(gAlpha);
 									} else {
 										return false;
@@ -722,7 +729,8 @@ class BoundSet {
 		if (InferenceContext18.DEBUG) {
 			if (!capturesToRemove.isEmpty()) {
 				for (ParameterizedTypeBinding toRemove : capturesToRemove) {
-					System.out.println("Removing capture bound " + //$NON-NLS-1$
+					if (this.captures.containsKey(toRemove))
+						System.out.println("Removing capture bound " + //$NON-NLS-1$
 							String.valueOf(toRemove.shortReadableName()) +
 							"=capture("+String.valueOf(this.captures.get(toRemove).shortReadableName())+")"); //$NON-NLS-1$ //$NON-NLS-2$
 				}
@@ -733,23 +741,24 @@ class BoundSet {
 	}
 
 	// try to infer and reduce a new constraint based on details of a given capture bound
-	// return true iff a new constraint has been added indeed
-	boolean addTypeBoundsFromWildcardBound(InferenceContext18 context, InferenceSubstitution theta, int boundKind, TypeBinding t,
+	// return TRUE or FALSE iff a new constraint has been added indeed
+	ReductionResult addTypeBoundsFromWildcardBound(InferenceContext18 context, InferenceSubstitution theta, int boundKind, TypeBinding t,
 			TypeBinding r, TypeBinding bi) throws InferenceFailureException {
 		ConstraintFormula formula = null;
 		if (boundKind == Wildcard.EXTENDS) {
 			if (bi.id == TypeIds.T_JavaLangObject)
-				formula = ConstraintTypeFormula.create(t, r, ReductionResult.SUBTYPE);
+				formula = ConstraintTypeFormula.create(t, r, ReductionResult.SUBTYPE, true);
 			if (t.id == TypeIds.T_JavaLangObject)
-				formula = ConstraintTypeFormula.create(theta.substitute(theta, bi), r, ReductionResult.SUBTYPE);
+				formula = ConstraintTypeFormula.create(theta.substitute(theta, bi), r, ReductionResult.SUBTYPE, true);
 		} else {
-			formula = ConstraintTypeFormula.create(theta.substitute(theta, bi), r, ReductionResult.SUBTYPE);
+			formula = ConstraintTypeFormula.create(theta.substitute(theta, bi), r, ReductionResult.SUBTYPE, true);
 		}
 		if (formula != null) {
-			reduceOneConstraint(context, formula);
-			return true;
+			if (!reduceOneConstraint(context, formula))
+				return ReductionResult.FALSE;
+			return ReductionResult.TRUE;
 		}
-		return false;
+		return null;
 	}
 
 	private ConstraintTypeFormula combineSameSame(TypeBound boundS, TypeBound boundT, Map<InferenceVariable,TypeBound> properTypesByInferenceVariable) {
@@ -875,7 +884,7 @@ class BoundSet {
 			innerSame = true; // came in as: S REL α and α REL T imply ⟨S REL T⟩
 		if (outerSame) {
 			if (innerSame) // NON-JLS bidirectional subtyping implies equality:
-				return ConstraintTypeFormula.create(boundS.left, boundS.right, ReductionResult.SAME, false);
+				return ConstraintTypeFormula.create(boundS.left, boundS.right, ReductionResult.SAME, boundT.isSoft||boundS.isSoft);
 			return ConstraintTypeFormula.create(boundT.left, boundS.right, boundS.relation, boundT.isSoft||boundS.isSoft);
 		} else if (innerSame) {
 			return ConstraintTypeFormula.create(boundS.left, boundT.right, boundS.relation, boundT.isSoft||boundS.isSoft);
@@ -1014,7 +1023,13 @@ class BoundSet {
 	public boolean reduceOneConstraint(InferenceContext18 context, ConstraintFormula currentConstraint) throws InferenceFailureException {
 		Object result = currentConstraint.reduce(context);
 		if (InferenceContext18.DEBUG_FINE) {
-			System.out.println("Reduced\t"+currentConstraint+"\n  to   \t"+result); //$NON-NLS-1$ //$NON-NLS-2$
+			if (result instanceof ReductionResult[] array) {
+				System.out.println("Reduced\t"+currentConstraint); //$NON-NLS-1$
+				for (ReductionResult res1 : array)
+					System.out.println("  to   \t"+res1); //$NON-NLS-1$
+			} else {
+				System.out.println("Reduced\t"+currentConstraint+"\n  to   \t"+result); //$NON-NLS-1$ //$NON-NLS-2$
+			}
 		}
 		if (result == ReductionResult.FALSE) {
 			if (InferenceContext18.DEBUG) {
@@ -1070,13 +1085,51 @@ class BoundSet {
 		return true;
 	}
 
+	/** Ranks returned by {@link #rankIVar(InferenceVariable)} are 0 .. {@code RANK_COUNT - 1}. */
+	static final int RANK_COUNT = 5;
+
+	public int rankIVar(InferenceVariable ivar) {
+		// implements the ranking of ivars according to their bounds as explained in
+		// https://mail.openjdk.org/archives/list/compiler-dev@openjdk.org/message/GN6RTCGMME6I5JVLSFZRIR32XY6QKOI2/
+		ThreeSets three = this.boundsPerVariable.get(ivar.prototype());
+		if (three != null) {
+			// like javac, ranks 1 and 2 only consider proper bounds (bounds with another ivar don't qualify):
+			if (three.sameBounds != null) {
+				for (TypeBound b : three.sameBounds)
+					if (b.right.isProperType(true))
+						return 1;
+			}
+			if (this.isRecordPatternInference) {
+				// workaround for not having inverse bounds of type SAME (see addBound(TypeBound, LookupEnvironment)):
+				for (ThreeSets dep3 : this.boundsPerVariable.values()) {
+					if (dep3 != null && dep3.sameBounds != null) {
+						for (TypeBound depBound : dep3.sameBounds) {
+							if (depBound.right.equals(ivar))
+								return 1;
+						}
+					}
+				}
+			}
+			if (three.lowerBounds != null) {
+				for (TypeBound b : three.lowerBounds)
+					if (b.right.isProperType(true))
+						return 2;
+				// the following part deviates from what javac does, but it is needed to establish congruence
+				// regarding org.eclipse.jdt.core.tests.compiler.regression.GenericsRegressionTest_9.testGH4937()
+				if (!three.lowerBounds.isEmpty())
+					return 3; // only ivar lower bounds, resolve before ivars without any lower/same bounds
+			}
+		}
+		return RANK_COUNT - 1;
+	}
+
 	/**
 	 * JLS 18.1.3:
 	 * Answer all upper bounds for the given inference variable as defined by any bounds in this set.
 	 */
 	public TypeBinding[] upperBounds(InferenceVariable variable, boolean onlyProper) {
 		ThreeSets three = this.boundsPerVariable.get(variable.prototype());
-		if (three == null || three.subBounds == null)
+		if (three == null || three.upperBounds == null)
 			return Binding.NO_TYPES;
 		return three.upperBounds(onlyProper, variable);
 		// TODO: if !onlyProper: should we also consider ThreeSets.inverseBounds,
@@ -1089,7 +1142,7 @@ class BoundSet {
 	 */
 	TypeBinding[] lowerBounds(InferenceVariable variable, boolean onlyProper) {
 		ThreeSets three = this.boundsPerVariable.get(variable.prototype());
-		if (three == null || three.superBounds == null)
+		if (three == null || three.lowerBounds == null)
 			return Binding.NO_TYPES;
 		return three.lowerBounds(onlyProper, variable);
 		// bounds where 'variable' appears at the RHS are not relevant because
@@ -1160,21 +1213,21 @@ class BoundSet {
 					return true;
 			}
 		}
-		if (ts.superBounds != null) {
-			for (TypeBound bound : ts.superBounds) {
+		if (ts.lowerBounds != null) {
+			for (TypeBound bound : ts.lowerBounds) {
 				if (InferenceContext18.parameterizedWithWildcard(bound.right) != null)
 					return true;
 			}
 		}
 		// ii) B2 contains two bounds of the forms S1 <: α and S2 <: α, where
 		//     S1 and S2 have supertypes (4.10) that are two different parameterizations of the same generic class or interface.
-		if (ts.superBounds != null) {
-			ArrayList<TypeBound> superBounds = new ArrayList<>(ts.superBounds);
-			int len = superBounds.size();
+		if (ts.lowerBounds != null) {
+			ArrayList<TypeBound> lowerBounds = new ArrayList<>(ts.lowerBounds);
+			int len = lowerBounds.size();
 			for (int i=0; i<len; i++) {
-				TypeBinding s1 = superBounds.get(i).right;
+				TypeBinding s1 = lowerBounds.get(i).right;
 				for (int j=i+1; j<len; j++) {
-					TypeBinding s2 = superBounds.get(j).right;
+					TypeBinding s2 = lowerBounds.get(j).right;
 					List<Pair<TypeBinding>> pairs = allSuperPairsWithCommonGenericType(s1, s2);
 					for (Pair<TypeBinding> pair : pairs) {
 						/* HashMap<K#8,V#9> and HashMap<K#8,ArrayList<T>> with an instantiation for V9 = ArrayList<T> already in the
@@ -1209,8 +1262,8 @@ class BoundSet {
 					return true;
 			}
 		}
-		if (ts.superBounds != null) {
-			boundIterator = ts.superBounds.iterator();
+		if (ts.lowerBounds != null) {
+			boundIterator = ts.lowerBounds.iterator();
 			while (boundIterator.hasNext()) {
 				TypeBound b = boundIterator.next();
 				if (superOnlyRaw(g, b.right, ctx18.environment))
@@ -1237,6 +1290,16 @@ class BoundSet {
 	private void allSuperPairsWithCommonGenericTypeRecursive(TypeBinding s, TypeBinding t, List<Pair<TypeBinding>> result, HashSet<Integer> visited) {
 		if (s == null || s.id == TypeIds.T_JavaLangObject || t == null || t.id == TypeIds.T_JavaLangObject)
 			return;
+		if (s.isArrayType() && t.isArrayType()) {
+			ArrayBinding sArray = (ArrayBinding) s;
+			ArrayBinding tArray = (ArrayBinding) t;
+			if (sArray.dimensions() != tArray.dimensions())
+				return;
+			// Common generic supertypes of array types are found through their component types.
+			allSuperPairsWithCommonGenericTypeRecursive(
+					sArray.elementsType(), tArray.elementsType(), result, visited);
+			return;
+		}
 		if (!visited.add(s.id))
 			return;
 

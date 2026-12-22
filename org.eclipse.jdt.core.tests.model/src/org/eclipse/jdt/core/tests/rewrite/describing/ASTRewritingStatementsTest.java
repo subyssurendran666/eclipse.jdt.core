@@ -25,6 +25,7 @@ import org.eclipse.jdt.core.dom.rewrite.ListRewrite;
 import org.eclipse.jdt.core.formatter.CodeFormatter;
 import org.eclipse.jdt.core.formatter.DefaultCodeFormatterConstants;
 import org.eclipse.jdt.internal.compiler.impl.CompilerOptions;
+import org.eclipse.jdt.internal.core.JavaModelManager;
 import org.eclipse.jdt.internal.core.dom.rewrite.ASTRewriteFormatter;
 import org.eclipse.jface.text.Document;
 import org.eclipse.text.edits.TextEdit;
@@ -49,11 +50,18 @@ public class ASTRewritingStatementsTest extends ASTRewritingTest {
 	@SuppressWarnings("deprecation")
 	@Override
 	protected void setUp() throws Exception {
+		JavaModelManager.VERBOSE = true;
 		super.setUp();
 		if (this.apiLevel == AST_INTERNAL_JLS15 ) {
 			this.project1.setOption(JavaCore.COMPILER_PB_ENABLE_PREVIEW_FEATURES, JavaCore.ENABLED);
 			this.project1.setOption(JavaCore.COMPILER_PB_REPORT_PREVIEW_FEATURES, JavaCore.IGNORE);
 		}
+	}
+
+	@Override
+	protected void tearDown() throws Exception {
+		super.tearDown();
+		JavaModelManager.VERBOSE = false;
 	}
 
 	public void testInsert1() throws Exception {

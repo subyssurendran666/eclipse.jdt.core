@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2000, 2024 IBM Corporation and others.
+ * Copyright (c) 2000, 2026 IBM Corporation and others.
  *
  * This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
@@ -74,6 +74,7 @@ public FlowInfo analyseAssignment(BlockScope currentScope, FlowContext flowConte
 			// check if final blank field
 			if (lastFieldBinding.isBlankFinal()
 				    && this.otherBindings != null // the last field binding is only assigned
+				    && this.indexOfFirstFieldBinding == 1 // JLS 16: Type.field is not checked, only a simple name
 	 				&& currentScope.needBlankFinalFieldInitializationCheck(lastFieldBinding)) {
 				FlowInfo fieldInits = flowContext.getInitsForFinalBlankInitializationCheck(lastFieldBinding.declaringClass.original(), flowInfo);
 				if (!fieldInits.isDefinitelyAssigned(lastFieldBinding)) {
@@ -119,14 +120,8 @@ public FlowInfo analyseAssignment(BlockScope currentScope, FlowContext flowConte
 	}
 
 	if (isCompound) {
-		if (otherBindingsCount == 0
-				&& lastFieldBinding.isBlankFinal()
-				&& currentScope.needBlankFinalFieldInitializationCheck(lastFieldBinding)) {
-			FlowInfo fieldInits = flowContext.getInitsForFinalBlankInitializationCheck(lastFieldBinding.declaringClass, flowInfo);
-			if (!fieldInits.isDefinitelyAssigned(lastFieldBinding)) {
-				currentScope.problemReporter().uninitializedBlankFinalField(lastFieldBinding, this);
-			}
-		}
+		// no definite assignment check: the compound assignment reads a field through a qualified name, such as
+		// Type.field, and JLS 16 only checks a simple name (or this.field)
 		manageSyntheticAccessIfNecessary(currentScope, lastFieldBinding, otherBindingsCount, flowInfo);
 	}
 
@@ -1018,6 +1013,9 @@ public TypeBinding resolveType(BlockScope scope) {
 						// only complain if field reference (for local, its type got flagged already)
 						return null;
 					}
+
+					checkLocalStaticClassVariables(scope, local);
+
 					this.resolvedType = getOtherFieldBindings(scope);
 					if (this.resolvedType != null && (this.resolvedType.tagBits & TagBits.HasMissingType) != 0) {
 						FieldBinding lastField = this.otherBindings[this.otherBindings.length - 1];
@@ -1182,4 +1180,5 @@ public VariableBinding nullAnnotatedVariableBinding(boolean supportTypeAnnotatio
 	}
 	return null;
 }
+
 }

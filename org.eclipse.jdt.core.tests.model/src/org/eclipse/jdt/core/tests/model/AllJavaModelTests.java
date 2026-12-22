@@ -72,6 +72,10 @@ private static Class[] getAllTestClasses() {
 		RunJavaSearchTests.class,
 
 		IndexManagerTests.class,
+		SourceIndexerResolveTests.class,
+
+		// Regex ReDoS protection in the search index
+		IndexReDoSTest.class,
 
 		// Tests for the new index - disabled because the index is not used anymore
 		// See bug 572976 and bug 544898
@@ -136,6 +140,7 @@ private static Class[] getAllTestClasses() {
 
 		// Options tests
 		OptionTests.class,
+		OptionCacheTests.class,
 
 		// Type hierarchy tests
 		TypeHierarchyTests.class,
@@ -152,6 +157,10 @@ private static Class[] getAllTestClasses() {
 		ReconcilerTests21.class,
 		ReconcilerStatementsRecoveryTests.class,
 		ReconcilerMultiReleaseTests.class,
+		ReconcilerModuleMultiReleaseTests.class,
+		SelectionMultiReleaseTests.class,
+		ASTParserMultiReleaseTests.class,
+		HierarchyMultiReleaseTests.class,
 
 		// Copy and move operation tests
 		CopyMoveElementsTests.class,
@@ -220,6 +229,7 @@ private static Class[] getAllTestClasses() {
 
 		// Class file tests
 		ClassFileTests.class,
+		ClassFileBufferPublicationTests.class,
 
 		// Java-like extensions tests
 		JavaLikeExtensionsTests.class,
@@ -254,6 +264,8 @@ private static Class[] getAllTestClasses() {
 		JavaModelManagerTests.class,
 
 		CharArrayMapperTest.class,
+
+		CharArrayBufferTest.class,
 
 		CharDeduplicationTest.class,
 

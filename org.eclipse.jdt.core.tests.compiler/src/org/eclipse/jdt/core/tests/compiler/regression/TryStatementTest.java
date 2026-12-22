@@ -24,6 +24,7 @@ import junit.framework.Test;
 import org.eclipse.jdt.core.ToolFactory;
 import org.eclipse.jdt.core.tests.util.Util;
 import org.eclipse.jdt.core.util.ClassFileBytesDisassembler;
+import org.eclipse.jdt.internal.compiler.classfmt.ClassFileConstants;
 import org.eclipse.jdt.internal.compiler.impl.CompilerOptions;
 
 @SuppressWarnings({ "unchecked", "rawtypes" })
@@ -4657,6 +4658,79 @@ public void testGH2726b() {
 			"""
 		};
 	runner.runConformTest();
+}
+
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/4126
+// ECJ generates invalid bytecode with VerifyError for nested try-finally blocks
+public void testIssue4126() {
+	runConformTest(
+		new String[] {
+			"X.java",
+			"""
+			public class X {
+			    public static void main(String[] args) {
+			        int index = 0;
+			        while (index > 0) {
+			            try {
+			                try {
+			                    int result = 42;
+			                    return;
+			                } finally {
+			                    try {
+			                        int result = 42;
+			                        return;
+			                    } finally {
+			                        System.out.println(42);
+			                    }
+			                }
+			            } catch (Exception e) {
+			                System.out.println("Caught Exception");
+			            }
+			        }
+			        System.out.println("Done");
+			    }
+			}
+			""",
+		},
+		"Done");
+}
+
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5927
+// VerifyError for a String switch expression with a catch that continues since #5878
+public void testIssue5927() {
+	if (this.complianceLevel < ClassFileConstants.JDK14)
+		return;
+	this.runConformTest(
+		new String[] {
+			"X.java",
+			"""
+			public class X {
+				static boolean m(String s) {
+					return switch (s) {
+						case "a" -> false;
+						case "b" -> {
+							while (true) {
+								try {
+									break;
+								} catch (IllegalArgumentException e) {
+									continue;
+								} catch (RuntimeException e) {
+								}
+								break;
+							}
+							yield false;
+						}
+						default -> false;
+					};
+				}
+
+				public static void main(String[] args) {
+					System.out.println(m(""));
+				}
+			}
+			""",
+		},
+		"false");
 }
 
 public static Class testClass() {

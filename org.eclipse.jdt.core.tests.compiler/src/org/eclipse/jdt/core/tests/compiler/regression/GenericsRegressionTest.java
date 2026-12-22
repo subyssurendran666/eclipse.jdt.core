@@ -2467,7 +2467,7 @@ public void test366131b() {
 		"4. WARNING in X.java (at line 13)\n" +
 		"	return castTo((Class) null).containsNC((Comparable) null);\n" +
 		"	              ^^^^^^^^^^^^\n" +
-		"Type safety: The expression of type Class needs unchecked conversion to conform to Class<Comparable<? super Comparable<? super N>&Number>&Number>\n" +
+		"Type safety: The expression of type Class needs unchecked conversion to conform to Class<capture-Y#0-of N extends Comparable<? super capture-Y#0-of N>&Number>\n" +
 		"----------\n" +
 		"5. WARNING in X.java (at line 13)\n" +
 		"	return castTo((Class) null).containsNC((Comparable) null);\n" +
@@ -5337,7 +5337,7 @@ public void testBug454644() {
 		"5. WARNING in example\\CollectionFactory.java (at line 87)\n" +
 		"	return EnumSet.noneOf((Class) elementType);\n" +
 		"	                      ^^^^^^^^^^^^^^^^^^^\n" +
-		"Type safety: The expression of type Class needs unchecked conversion to conform to Class<Enum<Enum<E>>>\n" +
+		"Type safety: The expression of type Class needs unchecked conversion to conform to Class<capture-Y#0-of E extends Enum<capture-Y#0-of E>>\n" +
 		"----------\n" +
 		"6. WARNING in example\\CollectionFactory.java (at line 87)\n" +
 		"	return EnumSet.noneOf((Class) elementType);\n" +
@@ -5393,7 +5393,7 @@ public void testBug456459a() {
 		"5. WARNING in EnumTest.java (at line 9)\n" +
 		"	EnumSet<? extends T> set = EnumSet.allOf(enumType);\n" +
 		"	                                         ^^^^^^^^\n" +
-		"Type safety: The expression of type Class needs unchecked conversion to conform to Class<Enum<Enum<E>>>\n" +
+		"Type safety: The expression of type Class needs unchecked conversion to conform to Class<capture-Y#0-of E extends Enum<capture-Y#0-of E>>\n" +
 		"----------\n" +
 		"6. ERROR in EnumTest.java (at line 10)\n" +
 		"	return set.iterator().next();\n" +
@@ -7200,6 +7200,125 @@ public void testIssue4900() {
 	    """
 	};
 	runner.runConformTest();
+}
+
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5394
+// ECJ cannot find method due to using upperbounds
+public void testGHIssue5394() {
+	if (this.complianceLevel < ClassFileConstants.JDK17)
+		return;
+	runConformTest(new String[] {
+			"Test.java",
+			"""
+			import java.util.List;
+			import java.util.function.Consumer;
+
+			public class Test {
+
+				public Z<C> test() {
+					return new Z<>(List.of(a(c -> c.error()), b()));
+				}
+
+				public <T extends B> Y<T> a(Consumer<T> c) {
+					return null;
+				}
+
+				public Y<B> b() {
+					return null;
+				}
+
+				public class A {}
+				public class B extends A {}
+				public class C extends B {
+					public void error() {}
+				}
+
+				public record Z<T>(List<? extends Y<? super T>> l) {}
+				public record Y<T>(Consumer<T> c) {}
+			}
+			"""
+	});
+}
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5624
+// Slow compilation of JDK-8221301 and JDK-8152289 examples
+public void testIssue_copilot_review_comment() {
+	runNegativeTest(new String[] {
+			"X.java",
+			"""
+			import java.util.Arrays;
+			import java.util.List;
+			import java.util.Map;
+
+			interface Source<T> {
+			    <U> Map<T, U> make();
+			}
+
+			public class X {
+
+			    public static void main(String[] args) {
+			        Source<String> strings = null;
+			        Source<Integer> integers = null;
+
+			        List<Map<String, ?>> maps = Arrays.asList(
+			            strings.make(),
+			            strings.make(),
+			            integers.make()
+			        );
+					System.out.println(maps.size());
+			    }
+			}
+			"""
+			},
+			"----------\n" +
+			"1. ERROR in X.java (at line 15)\n" +
+			"	List<Map<String, ?>> maps = Arrays.asList(\n" +
+			"            strings.make(),\n" +
+			"            strings.make(),\n" +
+			"            integers.make()\n" +
+			"        );\n" +
+			"	                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n" +
+			"Type mismatch: cannot convert from List<Map<? extends Object & Serializable & Comparable<?> & Constable & ConstantDesc,Object>> to List<Map<String,?>>\n" +
+			"----------\n");
+}
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5624
+// Slow compilation of JDK-8221301 and JDK-8152289 examples
+public void testIssue_copilot_review_comment_2() {
+	runNegativeTest(new String[] {
+			"X.java",
+			"""
+			import java.util.Arrays;
+			import java.util.List;
+
+			class Outer<T> {
+			    class Inner<U> {
+			    }
+			}
+
+			public class X {
+			    public static void main(String[] args) {
+			        Outer<String> strings = new Outer<>();
+			        Outer<Integer> integers = new Outer<>();
+
+			        List<Outer<String>.Inner<?>> list = Arrays.asList(
+			            strings.new Inner<>(),
+			            strings.new Inner<>(),
+			            integers.new Inner<>()
+			        );
+			        System.out.println(list.size());
+			    }
+			}
+			"""
+			},
+			"----------\n" +
+			"1. ERROR in X.java (at line 14)\n" +
+			"	List<Outer<String>.Inner<?>> list = Arrays.asList(\n" +
+			"            strings.new Inner<>(),\n" +
+			"            strings.new Inner<>(),\n" +
+			"            integers.new Inner<>()\n" +
+			"        );\n" +
+			"	                                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n" +
+			"Type mismatch: cannot convert from List<Outer<T>.Inner<Object>> to List<Outer<String>.Inner<?>>\n" +
+			"----------\n");
 }
 }
 

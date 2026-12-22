@@ -64,6 +64,7 @@ import org.eclipse.jdt.internal.compiler.lookup.ReferenceBinding;
 import org.eclipse.jdt.internal.compiler.problem.DefaultProblemFactory;
 import org.junit.Assert;
 
+@RunJavac
 public class AnnotationTest extends AbstractComparableTest {
 
 	// Static initializer to specify tests subset using TESTS_* static variables
@@ -107,13 +108,11 @@ public class AnnotationTest extends AbstractComparableTest {
 		return super.getNameEnvironment(testFiles, classPaths, options);
 	}
 
-	// ========= OPT-IN to run.javac mode: ===========
 	/* (non-Javadoc)
 	 * @see junit.framework.TestCase#setUp()
 	 */
 	@Override
 	protected void setUp() throws Exception {
-		this.runJavacOptIn = true;
 		super.setUp();
 		this.reportMissingJavadocComments = null;
 		this.repeatableIntroText =
@@ -122,12 +121,6 @@ public class AnnotationTest extends AbstractComparableTest {
 		". Only annotation types marked @Repeatable can be used multiple times at one target.\n";
 		this.javaClassLib = null; // use only in selected tests
 	}
-	@Override
-	protected void tearDown() throws Exception {
-		super.tearDown();
-		this.runJavacOptIn = false; // do it last, so super can still clean up
-	}
-	// =================================================
 
 	public void test001() {
 		this.runConformTest(
@@ -12203,5 +12196,62 @@ public void testIssue3046() {
 			"----------\n",
 			null,
 			true);
+}
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5085
+// Regression related to member visibility constraints
+public void testIssue5085a() {
+	runConformTest(
+			new String[] {
+					"com/actico/reproducer/MyAbstract.java",
+					"""
+					package com.actico.reproducer;
+
+					import com.actico.reproducer.MyAbstract.MyAnnotation;
+					import com.actico.reproducer.MyAbstract.MySpecial;
+
+					@MyAnnotation(MySpecial.SPECIAL_CONSTANT)
+					public abstract class MyAbstract {
+					  public @interface MyAnnotation {
+					    String value();
+					  }
+
+					  private static final String PRIVATE_CONSTANT = ".";
+
+					  public static class MySpecial extends MyAbstract {
+					    public static final String SPECIAL_CONSTANT = PRIVATE_CONSTANT;
+					  }
+					}
+					""",
+			});
+}
+
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5085
+// Regression related to member visibility constraints
+public void testIssue5085b() {
+	runConformTest(
+			new String[] {
+					"com/actico/reproducer/MyAnnotation.java",
+					"""
+					package com.actico.reproducer;
+
+					@interface MyAnnotation {
+					   String value();
+					}
+					""",
+					"com/actico/reproducer/MyAbstract.java",
+					"""
+					package com.actico.reproducer;
+
+					@MyAnnotation(MyAbstract.MySpecial.SPECIAL_CONSTANT)
+					public abstract class MyAbstract {
+
+					  private static final String PRIVATE_CONSTANT = ".";
+
+					  public static class MySpecial extends MyAbstract {
+					    public static final String SPECIAL_CONSTANT = PRIVATE_CONSTANT;
+					  }
+					}
+					""",
+			});
 }
 }

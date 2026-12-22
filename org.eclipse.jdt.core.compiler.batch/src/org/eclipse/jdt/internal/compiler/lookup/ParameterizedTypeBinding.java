@@ -674,9 +674,11 @@ public class ParameterizedTypeBinding extends ReferenceBinding implements Substi
 					foundNothing = false; // inner type lookups must know that a method with this name exists
 					if (method.parameters.length == argCount) {
 						TypeBinding[] toMatch = method.parameters;
+						TypeBinding[] typeVariables = method.typeVariables();
 						for (int iarg = 0; iarg < argCount; iarg++)
 							if (TypeBinding.notEquals(toMatch[iarg], argumentTypes[iarg]))
-								continue nextMethod;
+								if (!toMatch[iarg].mentionsAny(typeVariables, -1)) // can't conclusively rule out with type variables in the picture
+									continue nextMethod;
 						if (match != null) return null; // collision case
 						match = method;
 					}
@@ -688,10 +690,12 @@ public class ParameterizedTypeBinding extends ReferenceBinding implements Substi
 			nextMethod : for (int m = matchingMethods.length; --m >= 0;) {
 				MethodBinding method = matchingMethods[m];
 				TypeBinding[] toMatch = method.parameters;
+				TypeBinding[] typeVariables = method.typeVariables();
 				if (toMatch.length == argCount) {
 					for (int p = 0; p < argCount; p++)
 						if (TypeBinding.notEquals(toMatch[p], argumentTypes[p]))
-							continue nextMethod;
+							if (!toMatch[p].mentionsAny(typeVariables, -1)) // can't conclusively rule out with type variables in the picture
+								continue nextMethod;
 						if (match != null) return null; // collision case
 						match = method;
 				}
@@ -1455,11 +1459,10 @@ public class ParameterizedTypeBinding extends ReferenceBinding implements Substi
     		}
 	    }
 	    if (CapturingContext.isActive()) {
-	    	ReferenceBinding[] captured = new ReferenceBinding[this.superInterfaces.length];
-	    	for (int i = 0; i < captured.length; i++) {
-				captured[i] = CapturingContext.maybeCapture(this.superInterfaces[i]);
-			}
-	    	return captured;
+	    	ReferenceBinding capturedThis = CapturingContext.maybeCapture(this);
+	    	if (capturedThis != this) { //$IDENTITY-COMPARISON$
+	    		return capturedThis.superInterfaces();
+	    	}
 	    }
 		return this.superInterfaces;
 	}

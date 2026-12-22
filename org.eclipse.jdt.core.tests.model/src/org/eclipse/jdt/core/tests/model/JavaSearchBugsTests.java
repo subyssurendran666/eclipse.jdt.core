@@ -10505,10 +10505,10 @@ public void testBug231622() throws Exception {
 			"public class X231622 {\n" +
 			"}"
 		}, p.getProject().getLocation().append("lib231622.jar").toOSString());
-		refresh(p);
 		DefaultContainerInitializer initializer = new DefaultContainerInitializer(new String[] {"P", "/P/lib231622.jar"});
 		ContainerInitializer.setInitializer(initializer);
 		initializer.initialize(new Path("org.eclipse.jdt.core.tests.model.TEST_CONTAINER"), p);
+		refresh(p);
 
 		char[][] packagesList = new char[][] {
 				"p231622".toCharArray()
@@ -15251,6 +15251,7 @@ public void testGH2575() throws CoreException, IOException {
 	}
 }
 
+@SuppressWarnings("unused")
 public void testBug547051_nonModular() throws Exception {
 	try {
 		IJavaProject project = createJavaProject("P");
@@ -15274,6 +15275,7 @@ public void testBug547051_nonModular() throws Exception {
 	}
 }
 
+@SuppressWarnings("unused")
 public void testBug547051_nonModular2() throws Exception {
 	try {
 		IJavaProject project = createJavaProject("P");
@@ -15296,6 +15298,7 @@ public void testBug547051_nonModular2() throws Exception {
 		deleteProject("P");
 	}
 }
+@SuppressWarnings("unused")
 public void testBug547051_nonModular3() throws Exception {
 	try {
 		IJavaProject project = createJavaProject("P");
@@ -15687,6 +15690,32 @@ public void testIssue3308b() throws CoreException {
 	assertSearchResults(
 		"src/issue3308b/Test.java void issue3308b.Test$OriginalClass$NestedOriginalClass.setup():<anonymous>#1.j [j] EXACT_MATCH"
 	);
+}
+
+// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5262
+// [Search] Search for references to local declared inside static initializer block brings up nothing
+public void testIssue5262() throws CoreException {
+	this.workingCopies = new ICompilationUnit[1];
+	this.workingCopies[0] = getWorkingCopy("/JavaSearchBugs/src/X.java",
+			"public class X {\n" +
+			"    static {\n" +
+			"        int /*here*/x = 0;\n" +
+			"        x++;\n" +
+			"        System.out.println(x);\n" +
+			"    }\n" +
+			"}\n");
+
+	String str = this.workingCopies[0].getSource();
+	String selection = "/*here*/x";
+	int start = str.indexOf(selection);
+	int length = selection.length();
+
+	IJavaElement[] elements = this.workingCopies[0].codeSelect(start, length);
+	ILocalVariable local = (ILocalVariable) elements[0];
+	search(local, REFERENCES, EXACT_RULE);
+	assertSearchResults(
+			"src/X.java X.static {} [x] EXACT_MATCH\n" +
+			"src/X.java X.static {} [x] EXACT_MATCH");
 }
 
 private static String toString(char[][] modules) {

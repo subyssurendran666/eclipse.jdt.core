@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.eclipse.jdt.core.tests.compiler.regression.AbstractRegressionTest.JavacTestOptions.Excuse;
 import org.eclipse.jdt.core.util.ClassFileBytesDisassembler;
 import org.eclipse.jdt.core.util.ClassFormatException;
 import org.eclipse.jdt.internal.compiler.CompilationResult;
@@ -31,6 +32,7 @@ import org.eclipse.jdt.internal.compiler.problem.DefaultProblemFactory;
 import org.eclipse.jdt.internal.compiler.problem.ProblemReporter;
 import org.junit.Test;
 
+@RunJavac
 public class ImplicitlyDeclaredClassesTest extends AbstractRegressionTest9 {
 	public static boolean optimizeStringLiterals = false;
 	private static final JavacTestOptions JAVAC_OPTIONS = new JavacTestOptions("-source 25");
@@ -42,19 +44,6 @@ public class ImplicitlyDeclaredClassesTest extends AbstractRegressionTest9 {
 	public ImplicitlyDeclaredClassesTest(String testName){
 		super(testName);
 	}
-
-	// ========= OPT-IN to run.javac mode: ===========
-	@Override
-	protected void setUp() throws Exception {
-		this.runJavacOptIn = true;
-		super.setUp();
- 	}
-	@Override
-	protected void tearDown() throws Exception {
-		super.tearDown();
-		this.runJavacOptIn = false; // do it last, so super can still clean up
-	}
-	// =================================================
 
 	public static Class<?> testClass() {
 		return ImplicitlyDeclaredClassesTest.class;
@@ -433,5 +422,39 @@ public class ImplicitlyDeclaredClassesTest extends AbstractRegressionTest9 {
 		null,
 		VMARGS,
 		JavacTestOptions.SKIP);
+	}
+	// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5135
+	// Implicitly declared class main.java warns about main() looking like a constructor
+	public void testGH5135() {
+		runConformTest(new String[] {
+				"main.java",
+				"""
+				void main() {
+					System.out.println("Hello World");
+				}"""
+		},
+		"Hello World");
+	}
+	// https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5135
+	// Verify that the constructor-name warning is still reported for regular compilation units
+	public void testGH5135_regularClass() {
+		Runner runner = new Runner();
+		runner.testFiles = new String[] {
+				"main.java",
+				"""
+				public class main {
+					void main() {
+					}
+				}"""};
+		runner.expectedCompilerLog =
+				"----------\n" +
+				"1. WARNING in main.java (at line 2)\n" +
+				"	void main() {\n" +
+				"	     ^^^^^^\n" +
+				"This method has a constructor name\n" +
+				"----------\n";
+		runner.customOptions = getCompilerOptions();
+		runner.javacTestOptions = Excuse.EclipseHasSomeMoreWarnings;
+		runner.runWarningTest();
 	}
 }

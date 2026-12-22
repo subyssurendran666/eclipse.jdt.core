@@ -38,6 +38,20 @@ public class PatternMatching16Test extends AbstractRegressionTest {
 	public PatternMatching16Test(String testName){
 		super(testName);
 	}
+
+	/**
+	 * From compliance 27 on, the exhaustiveness diagnostics additionally spell out the case
+	 * patterns that are missing, so that the user can just add them. Below 27 the plain message
+	 * is reported.
+	 *
+	 * @param message the base diagnostic, e.g. "A switch expression should have a default case"
+	 * @param missingPatterns the comma separated patterns expected from compliance 27 on
+	 */
+	private String withMissingPatterns(String message, String missingPatterns) {
+		if (this.complianceLevel < ClassFileConstants.JDK27)
+			return message;
+		return message + ", or add the missing case patterns: " + missingPatterns;
+	}
 	// Enables the tests to run individually
 	protected Map<String, String> getCompilerOptions(boolean preview) {
 		Map<String, String> defaultOptions = super.getCompilerOptions();
@@ -4266,7 +4280,9 @@ public class PatternMatching16Test extends AbstractRegressionTest {
 				1. ERROR in X.java (at line 15)
 					return switch (a) {
 					               ^
-				A switch expression should have a default case
+				"""
+				+ withMissingPatterns("A switch expression should have a default case", "B _") + "\n"
+				+ """
 				----------
 				""",
 				false);
@@ -4870,5 +4886,193 @@ public class PatternMatching16Test extends AbstractRegressionTest {
 				+ "true\n"
 				+ "false\n"
 				+ "true");
+	}
+	// A pattern variable declared in a while-condition must remain in scope after the
+	// loop when the only exit from the loop body is a 'break' to an *enclosing* label
+	// (here 'break X' leaves the block X, not the while), so normal loop completion is
+	// the only way to reach 'a2 = s;' and 's' is definitely matched there.
+	public void testLabeledBreakOutOfEnclosingBlock() {
+		runConformTest(
+				new String[] {
+						"X.java",
+						"""
+						public class X {
+							public static void foo(Object obj) {
+								Object obj1 = obj;
+								Object obj2 = null;
+								X: {
+									while (!(obj1 instanceof String s)) {
+										break X;
+									}
+									obj2 = s;
+								}
+								System.out.println(obj2);
+							}
+							public static void main(String[] argv) {
+								foo("a");
+							}
+						}
+						""",
+				},
+				"a");
+	}
+	// A pattern variable from a labeled while-condition must be in scope after the loop
+	// when the body cannot break out at all (it always throws), so the loop can only be
+	// left by normal completion where the pattern is matched.
+	public void testLabeledWhileNoBreak() {
+		runConformTest(
+				new String[] {
+						"X.java",
+						"""
+						public class X {
+							public static void foo(Object obj) {
+								Object obj1 = obj;
+								Object obj2 = null;
+								X: while (!(obj1 instanceof String s)) {
+									throw new RuntimeException("no match");
+								}
+								obj2 = s;
+								System.out.println(obj2);
+							}
+							public static void main(String[] argv) {
+								foo("a");
+							}
+						}
+						""",
+				},
+				"a");
+	}
+	// When 'break X' targets the while loop's own label, the loop may be left with the
+	// pattern *unmatched*, so the pattern variable must NOT be in scope afterwards and a
+	// subsequent 'String s' is a legal fresh declaration (must not clash).
+	public void testLabeledWhileBreakThenRedeclare() {
+		runConformTest(
+				new String[] {
+						"X.java",
+						"""
+						public class X {
+							public static void foo(Object obj) {
+								Object obj1 = obj;
+								X: while (!(obj1 instanceof String s)) {
+									break X;
+								}
+								String s = "foo";
+								System.out.println(s);
+							}
+							public static void main(String[] argv) {
+								foo("a");
+							}
+						}
+						""",
+				},
+				"foo");
+	}
+	// When 'break X' targets the while loop's own label, the loop can complete with the
+	// pattern unmatched, so the pattern variable must not be resolvable after the loop.
+	public void testLabeledWhileBreakExitsLoop() {
+		Map<String, String> options = getCompilerOptions(true);
+		runNegativeTest(
+				new String[] {
+						"X.java",
+						"""
+						public class X {
+							public static void foo(Object obj) {
+								Object obj1 = obj;
+								Object obj2 = null;
+								X: while (!(obj1 instanceof String s)) {
+									break X;
+								}
+								obj2 = s;
+								System.out.println(obj2);
+							}
+							public static void main(String[] argv) {
+								foo("a");
+							}
+						}
+						""",
+				},
+				"----------\n" +
+				"1. ERROR in X.java (at line 8)\n" +
+				"	obj2 = s;\n" +
+				"	       ^\n" +
+				"s cannot be resolved to a variable\n" +
+				"----------\n",
+				"",
+				null,
+				true,
+				options);
+	}
+	// An inner 'break' that targets the while loop (not the enclosing label X) can leave
+	// the loop with the pattern unmatched, so the pattern variable must not be resolvable
+	// after the loop even though control also reaches there via 'break X'.
+	public void testInnerBreakExitsWhile() {
+		Map<String, String> options = getCompilerOptions(true);
+		runNegativeTest(
+				new String[] {
+						"X.java",
+						"""
+						public class X {
+							public static void foo(Object obj) {
+								Object obj1 = obj;
+								Object obj2 = null;
+								X: {
+									while (!(obj1 instanceof String s)) {
+										if (obj1 == null) break;
+										break X;
+									}
+									obj2 = s;
+								}
+								System.out.println(obj2);
+							}
+							public static void main(String[] argv) {
+								foo("a");
+							}
+						}
+						""",
+				},
+				"----------\n" +
+				"1. ERROR in X.java (at line 10)\n" +
+				"	obj2 = s;\n" +
+				"	       ^\n" +
+				"s cannot be resolved to a variable\n" +
+				"----------\n",
+				"",
+				null,
+				true,
+				options);
+	}
+
+	public void testIssue5730() {
+		Map<String, String> options = getCompilerOptions(false);
+		runNegativeTest(
+				new String[] {
+						"X.java",
+						"""
+						public class X {
+							static void m(Object o, int x) {
+								if (!(o instanceof String s)) {
+									while (true) { }
+								}
+								s.length();
+							}
+							static void n(Object o, int x) {
+								if (!(o instanceof String s)) {
+									while (x == 0 || true) { }
+								}
+								s.length();
+							}
+						}
+						""",
+				},
+				"----------\n" +
+				"1. ERROR in X.java (at line 12)\n" +
+				"	s.length();\n" +
+				"	^\n" +
+				"s cannot be resolved\n" +
+				"----------\n",
+				"",
+				null,
+				true,
+				options);
 	}
 }

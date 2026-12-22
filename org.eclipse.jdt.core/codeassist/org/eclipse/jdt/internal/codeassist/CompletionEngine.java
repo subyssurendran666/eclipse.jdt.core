@@ -1907,6 +1907,8 @@ public final class CompletionEngine
 			completionOnMethodName(astNode, scope);
 		} else if (astNode instanceof CompletionOnFieldName) {
 			completionOnFieldName(astNode, scope);
+		} else if (astNode instanceof CompletionOnExpressionOfType) {
+			completionOnExpressionOfType(astNode, qualifiedBinding, scope);
 		} else if (astNode instanceof CompletionOnRecordComponentName) {
 			completionOnRecordComponentName(astNode, scope);
 		} else if (astNode instanceof CompletionOnLocalName) {
@@ -3373,6 +3375,35 @@ public final class CompletionEngine
 	}
 
 
+	private void completionOnExpressionOfType(ASTNode astNode, Binding qualifiedBinding, Scope scope) {
+		CompletionOnExpressionOfType completion = (CompletionOnExpressionOfType) astNode;
+
+		// Resolve the method call's return type
+		TypeBinding receiverType = completion.methodCall.resolveType((BlockScope) scope);
+
+		if (receiverType != null && receiverType.isValidBinding()) {
+			// Propose all accessible fields and methods of the return type
+			this.completionToken = completion.token;
+			findFieldsAndMethods(
+					this.completionToken,
+					receiverType,
+					scope,
+					new ObjectVector(),
+					new ObjectVector(),
+					completion,
+					scope,
+					false, // not in javadoc
+					false, // not exact match
+					null,
+					null,
+					null,
+					false,
+					null,
+					-1,
+					-1);
+		}
+	}
+
 	private void completionOnMethodName(ASTNode astNode, Scope scope) {
 		if (!this.requestor.isIgnored(CompletionProposal.VARIABLE_DECLARATION)) {
 			CompletionOnMethodName method = (CompletionOnMethodName) astNode;
@@ -4639,10 +4670,28 @@ public final class CompletionEngine
 			return;
 
 		MethodBinding[] methods = binding.availableMethods();
+
+		// First, check whether an overload exists whose arity exactly matches the number
+		// of arguments typed so far. If so, only such overloads should contribute expected
+		// types: an overload requiring additional, not-yet-typed arguments is a weaker guess
+		// at user intent and shouldn't dilute the relevance of proposals matching the type
+		// expected by an overload that already fits what's been typed.
+		// See https://github.com/eclipse-jdt/eclipse.jdt.core/issues/5665
+		boolean hasExactArityMatch = false;
+		exactArityCheck : for (MethodBinding method : methods) {
+			if (method.isSynthetic()) continue exactArityCheck;
+			if (method.isConstructor()) continue exactArityCheck;
+			if (isStatic && !method.isStatic()) continue exactArityCheck;
+			if (this.options.checkVisibility && !method.canBeSeenBy(receiverType, invocationSite, scope)) continue exactArityCheck;
+			if (!CharOperation.equals(method.selector, selector)) continue exactArityCheck;
+			if (method.parameters.length == arguments.length) {
+				hasExactArityMatch = true;
+				break exactArityCheck;
+			}
+		}
+
 		nextMethod : for (MethodBinding method : methods) {
 			if (method.isSynthetic()) continue nextMethod;
-
-			if (method.isDefaultAbstract())	continue nextMethod;
 
 			if (method.isConstructor()) continue nextMethod;
 
@@ -4654,6 +4703,9 @@ public final class CompletionEngine
 
 			TypeBinding[] parameters = method.parameters;
 			if(parameters.length < arguments.length)
+				continue nextMethod;
+
+			if (hasExactArityMatch && parameters.length != arguments.length)
 				continue nextMethod;
 
 			int length = arguments.length - 1;
@@ -7152,6 +7204,8 @@ public final class CompletionEngine
 			if(prefixRequired || this.options.forceImplicitQualification){
 				char[] prefix = computePrefix(scope.enclosingSourceType(), invocationScope.enclosingSourceType(), field.isStatic());
 				completion = CharOperation.concat(prefix,completion,'.');
+			} else if (invocationSite instanceof CompletionOnExpressionOfType) {
+				completion = CharOperation.concat(new char[] {'.'}, completion);
 			}
 
 
@@ -8701,8 +8755,6 @@ public final class CompletionEngine
 
 			if (method.isSynthetic()) continue next;
 
-			if (method.isDefaultAbstract())	continue next;
-
 			if (method.isConstructor()) continue next;
 
 			if (!method.isStatic()) continue next;
@@ -9217,8 +9269,6 @@ public final class CompletionEngine
 			MethodBinding method = methods[f];
 			if (method.isSynthetic())	continue next;
 
-			if (method.isDefaultAbstract()) continue next;
-
 			if (method.isConstructor()) continue next;
 
 			if (method.isFinal()) {
@@ -9381,8 +9431,6 @@ public final class CompletionEngine
 			if (completingInPreamble(method))
 				continue next;
 			if (method.isSynthetic()) continue next;
-
-			if (method.isDefaultAbstract())	continue next;
 
 			if (method.isConstructor()) continue next;
 
@@ -9560,6 +9608,8 @@ public final class CompletionEngine
 				if(prefixRequired || this.options.forceImplicitQualification){
 					char[] prefix = computePrefix(scope.enclosingSourceType(), invocationScope.enclosingSourceType(), method.isStatic());
 					completion = CharOperation.concat(prefix,completion,'.');
+				} else if (invocationSite instanceof CompletionOnExpressionOfType) {
+					completion = CharOperation.concat(new char[] {'.'}, completion);
 				}
 			}
 
@@ -9834,8 +9884,6 @@ public final class CompletionEngine
 				MethodBinding method = methods[f];
 
 				if (method.isSynthetic()) continue next;
-
-				if (method.isDefaultAbstract())	continue next;
 
 				if (method.isConstructor()) continue next;
 
@@ -10121,8 +10169,6 @@ public final class CompletionEngine
 			MethodBinding method = methods[f];
 
 			if (method.isSynthetic()) continue next;
-
-			if (method.isDefaultAbstract())	continue next;
 
 			if (method.isConstructor()) continue next;
 
@@ -10860,9 +10906,7 @@ public final class CompletionEngine
 							CharOperation.equals(smb.selector, TypeConstants.TOSTRING))
 					continue; // allow proposals to override compiler supplied implementations.
 				}
-				if(!receiverTypeMethod.isDefaultAbstract()) {
-					methodsFound.add(receiverTypeMethod);
-				}
+				methodsFound.add(receiverTypeMethod);
 			}
 		}
 

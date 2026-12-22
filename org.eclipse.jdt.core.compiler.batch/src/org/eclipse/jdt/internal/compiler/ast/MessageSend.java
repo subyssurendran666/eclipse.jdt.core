@@ -701,6 +701,24 @@ public int nullStatus(FlowInfo flowInfo, FlowContext flowContext) {
 	}
 	return FlowInfo.UNKNOWN;
 }
+
+@Override
+public boolean isIsomorphicWith(Expression expression) {
+	if (expression instanceof MessageSend that) {
+		if (this.binding == null || !this.binding.isIsomorphicWith(that.binding))
+			return false;
+		if (TypeBinding.notEquals(this.actualReceiverType, that.actualReceiverType))
+			return false;
+		if (this.argumentTypes.length != that.argumentTypes.length)
+			return false;
+		for (int i = 0, length = this.argumentTypes.length; i < length; i++)
+			if (TypeBinding.notEquals(this.argumentTypes[i], that.argumentTypes[i])) // deliberately don't peek into any polys here
+				return false;
+		return true;
+	}
+	return false;
+}
+
 /**
  * @see org.eclipse.jdt.internal.compiler.ast.Expression#postConversionType(Scope)
  */
@@ -1008,7 +1026,7 @@ public TypeBinding resolveType(BlockScope scope) {
 		scope.problemReporter().deprecatedMethod(this.binding, this);
 
 	TypeBinding returnType;
-	if ((this.bits & ASTNode.Unchecked) != 0 && this.genericTypeArguments == null) {
+	if ((this.bits & ASTNode.Unchecked) != 0 && (this.binding.typeVariables() == Binding.NO_TYPE_VARIABLES || this.genericTypeArguments != null)) {
 		// https://bugs.eclipse.org/bugs/show_bug.cgi?id=277643, align with javac on JLS 15.12.2.6
 		returnType = this.binding.returnType;
 		if (returnType != null) {
@@ -1235,7 +1253,10 @@ public boolean isPolyExpression(MethodBinding resolutionCandidate) {
 		if (resolutionCandidate.returnType != null && resolutionCandidate.returnType.id != TypeIds.T_void) {
 			// resolution may have prematurely instantiated the generic method, we need the original, though:
 			MethodBinding candidateOriginal = resolutionCandidate.original();
-			return candidateOriginal.returnType.mentionsAny(candidateOriginal.typeVariables(), -1);
+			TypeVariableBinding[] typeVariables = candidateOriginal.typeVariables();
+			if (typeVariables == null || typeVariables.length == 0)
+				return false;
+			return candidateOriginal.returnType.mentionsAny(typeVariables, -1);
 		}
 	}
 
